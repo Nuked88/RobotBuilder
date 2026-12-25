@@ -94,7 +94,11 @@
         <div class="wtip"><b id="wName"></b> <span id="wTip"></span></div>
         <div class="wbar" id="wBar"></div>
       </div>
-      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi <b>P</b> prova <b>Z</b> annulla <b>C</b> torna al modello <b>Esc</b> menu</div>
+      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi <b>G</b> prendi <b>V</b> copia <b>F</b> impostazioni <b>P</b> prova <b>Z</b> annulla <b>Esc</b> menu</div>
+      <aside class="wedit" id="wEdit" hidden role="dialog" aria-label="Impostazioni del pezzo">
+        <div class="wedhead"><span id="wEdHint">Impostazioni. Clicca un altro pezzo per passare al suo.</span><button id="wEditClose">Torna a costruire (F)</button></div>
+        <div id="wEditBody"></div>
+      </aside>
       <div class="wover" id="wInv" hidden role="dialog" aria-label="Tutti i pezzi">
         <div class="wpanel winv">
           <div class="dhead"><h2>Tutti i pezzi</h2><button id="wInvClose">Torna a costruire (E)</button></div>
@@ -122,8 +126,12 @@
             <div><dt>Rotella, 1-9</dt><dd>scegli cosa tenere in mano</dd></div>
             <div><dt>Spazio</dt><dd>salta (due volte: vola)</dd></div>
             <div><dt>Shift</dt><dd>cammina piano, in volo scendi</dd></div>
+            <div><dt>G</dt><dd>prendi il pezzo che guardi e spostalo</dd></div>
+            <div><dt>V</dt><dd>prendine una copia</dd></div>
+            <div><dt>F</dt><dd>impostazioni del pezzo che guardi</dd></div>
             <div><dt>R</dt><dd>ruota</dd></div>
             <div><dt>P</dt><dd>prova la macchina</dd></div>
+            <div><dt>C</dt><dd>torna davanti al modello</dd></div>
           </dl>
           <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
         </div>
@@ -161,7 +169,7 @@
       <button data-tab="model" role="tab" title="Distinta pezzi e peso">Distinta</button>
     </nav>
     <div class="tabpane" data-pane="props" hidden>
-      <section>
+      <section id="inspSec">
         <h2 id="inspTitle">Selezione</h2>
         <div id="inspector" class="inspector"></div>
       </section>

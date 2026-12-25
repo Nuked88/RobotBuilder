@@ -795,7 +795,7 @@ export class View {
   // First solid thing under the cursor (a piece or the ground), with the face normal.
   pickSurface(sx, sy) {
     const rc = this.ray(sx, sy);
-    const hits = rc.intersectObjects([this.world, ...this.surfaces], true).filter((h) => h.object.isMesh && h.face && (h.object.userData.id !== undefined || h.object.userData.surface) && shown(h.object));
+    const hits = rc.intersectObjects([this.world, ...this.surfaces], true).filter((h) => h.object.isMesh && h.face && (h.object.userData.id !== undefined || h.object.userData.surface) && !this.skip?.has(h.object.userData.id) && shown(h.object));
     const h = hits[0];
     if (!h) return { ray: rc.ray, distance: Infinity };
     const normal = h.face.normal.clone().transformDirection(h.object.matrixWorld);
@@ -804,7 +804,7 @@ export class View {
 
   pickObject(sx, sy) {
     const rc = this.ray(sx, sy);
-    const hits = rc.intersectObjects([this.world], true).filter((h) => h.object.userData?.id !== undefined && shown(h.object));
+    const hits = rc.intersectObjects([this.world], true).filter((h) => h.object.userData?.id !== undefined && !this.skip?.has(h.object.userData.id) && shown(h.object));
     // strings: screen distance to segments
     let best = null;
     for (const [id, line] of this.stringLines) {

@@ -16,9 +16,12 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
+| G, oppure Mano | Prende il pezzo che guardi: segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla, rotella o R lo girano. Con Shift prendi tutta la macchina |
+| V | Prende in mano una copia del pezzo (con Shift, di tutta la macchina) |
+| F | Impostazioni del pezzo che guardi, di fianco alla scena: misure, colore, peso, modello, limiti dei perni, fili |
 | R, Z | Ruota, annulla |
-| F | Finisce il filo |
-| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, tenendo premuto il sinistro afferri un pezzo |
+| F mentre tiri un filo | Finisce il filo |
+| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, un clic afferra un pezzo e un altro lo lascia, la rotella lo avvicina o allontana |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
 
 Si costruisce ovunque sul prato, senza pareti né basi forate. I blocchi si incollano a quello che toccano; travi e blocchi posati su una trave restano fissati da un perno, e per farli girare si clicca quel foro con il **Perno liscio**. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.

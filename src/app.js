@@ -1,4 +1,5 @@
 import './style.css';
+import { createCarry } from './carry.js';
 import { createWorld } from './world.js';
 import { View, THREE, stringColor } from './scene.js';
 import { ViewCube } from './viewcube.js';
@@ -341,10 +342,12 @@ function dragForce(sim) {
   if (!pose) return;
   const q = new THREE.Quaternion(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
   const p = d.local.clone().applyQuaternion(q).add(new THREE.Vector3(...pose.pos));
-  const k = 4, c = 0.05; // N/m, N*s/m
+  // as strong as the whole mechanism needs, but never so much that a light piece starts to shake
+  const M = sim.model, b = sim.bodyId[d.partId], dt = M.opt.timestep, m = M.body_subtreemass[M.body_rootid[b]] || 0.01, mb = M.body_mass[b] || 0.001;
+  const k = Math.max(4, Math.min(m * 700, (0.02 * mb) / (dt * dt))), c = Math.max(0.05, Math.min(1.4 * Math.sqrt(k * m), (0.15 * mb) / dt)); // N/m, N*s/m
   const v = d.prev ? p.clone().sub(d.prev).divideScalar(sim.model.opt.timestep) : new THREE.Vector3();
   d.prev = p.clone();
-  const F = d.target.clone().sub(p).multiplyScalar(k).sub(v.multiplyScalar(c));
+  const F = d.target.clone().sub(p).multiplyScalar(k).clampLength(0, Math.max(1, m * 60)).sub(v.multiplyScalar(c));
   sim.applyForce(d.partId, [p.x, p.y, p.z], [F.x, F.y, F.z]);
   d.point = p;
 }
@@ -403,7 +406,7 @@ function hoverTarget(sx, sy, opts = {}) {
     if (!best || d < best.d - 3 || (Math.abs(d - best.d) <= 3 && depth < best.depth)) best = { ...cand, d, rd, depth };
   };
   for (const part of doc.parts) {
-    if (S.hidden.has(part.id)) continue;
+    if (S.hidden.has(part.id) || view.skip?.has(part.id)) continue;
     if (isBeam(part)) {
       const n = fam(part);
       if (!famOk(n)) continue;
@@ -2715,7 +2718,7 @@ function renderInspector() {
       li.onclick = (e) => { if (e.target.classList.contains('px')) { S.nodeHot = null; removeNode(i); return; } S.nodeSel = S.nodeSel === i ? null : i; updateNodes(); renderInspector(); };
       ol.appendChild(li);
     });
-    if (editable) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, occhiello o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
+    if (editable && !S.world) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, occhiello o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
     const rb = add(`<button ${editable ? '' : 'disabled'}>Rifai il percorso da capo</button>`);
     rb.title = 'Riclicca i punti da cui passa: il filo tiene nome e impostazioni';
     rb.onclick = () => { setTool('string'); S.stringDraft = { kind: o.kind, anchors: [], replaceId: o.id }; updateHint(); };
@@ -2856,8 +2859,10 @@ applyTheme();
 
 // ------------------------------------------------------------------ the world: building from the inside
 const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a cinghia'], [armDemo, 'Braccio con due servo']];
+const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast });
 const world = createWorld({
-  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, startMove, updateMove, endMove, updateNodes,
+  carry,
+  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, updateNodes,
   finishString, removeObject, rotateSelected, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
   newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
@@ -2897,7 +2902,7 @@ function frame(now) {
         const mid = pts[Math.floor(pts.length / 2)];
         labels.push({ text: T < 0.005 ? 'lasco' : `${fmt(T, 2)} N`, pos: [mid[0], mid[1] - 4, mid[2]], cls: T < 0.005 ? 'slack' : T >= (s.fmaxRef ?? 10) * 0.98 ? 'warn' : '' });
       }
-      if (S.drag?.point) labels.push({ text: '✋', pos: [S.drag.target.x * 1000, S.drag.target.y * 1000, S.drag.target.z * 1000], cls: 'ghost' });
+      if (S.drag?.point && !S.world) labels.push({ text: '✋', pos: [S.drag.target.x * 1000, S.drag.target.y * 1000, S.drag.target.z * 1000], cls: 'ghost' });
       if (S.showCom && S.comLabel) labels.push(S.comLabel);
       view.setLabels(labels);
       if (S.selected !== null) renderInspectorLive();
