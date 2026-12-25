@@ -292,7 +292,7 @@ section[hidden] + .whenempty { display: block; }
 #wTip i { font-style: normal; margin-left: 2px; }
 #wTip kbd { font: 700 13px var(--font-num); color: #15181d; background: #f1f3f6; border-bottom: 3px solid #a9b2be; border-radius: 5px; min-width: 24px; padding: 2px 6px 1px; text-align: center; text-shadow: none; }
 #wTip svg { width: 18px; height: 25px; fill: none; stroke: #f1f3f6; stroke-width: 1.6; } #wTip svg path, #wTip svg .on { fill: #ffd24a; stroke: none; }
-.wbar { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; background: rgb(12 15 20 / .6); border: 2px solid #11151b; border-radius: 4px; }
+.wbar { isolation: isolate; display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; background: rgb(12 15 20 / .6); border: 2px solid #11151b; border-radius: 4px; }
 .ws { position: relative; width: 58px; height: 58px; border: 2px solid; border-color: #4c545f #aab2bd #aab2bd #4c545f; background: rgb(120 130 145 / .35); }
 .ws img { width: 100%; height: 100%; display: block; }
 .ws kbd { position: absolute; left: 4px; top: 2px; font: 600 12px var(--font-num); text-shadow: 0 1px 2px #000; }
@@ -304,9 +304,15 @@ section[hidden] + .whenempty { display: block; }
 .wm u { position: absolute; top: 0; bottom: 0; background: #ffd24a; }
 .wm.on { border-color: #fff; }
 .wm.none { display: block; width: auto; }
+.wm small { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; justify-content: center; font-size: 13px; color: #b9c1cc; }
+.wm kbd { font: 600 14px var(--font-num); min-width: 24px; text-align: center; padding: 2px 6px; border-radius: 4px; background: #eef1f5; color: #16181c; box-shadow: 0 2px 0 #7c8693; }
+.wm kbd.on { background: #ffd24a; box-shadow: none; translate: 0 2px; }
 .wquest { position: absolute; left: 16px; top: 16px; width: 270px; display: grid; gap: 4px; background: rgb(12 15 20 / .76); border-radius: 6px; padding: 11px 14px; line-height: 1.35; }
 .wquest b { color: #ffd24a; }
 .wquest small { color: #b9c1cc; font-size: 13px; }
+.wquest b { display: flex; justify-content: space-between; gap: 10px; } .wquest em { font: 600 15px var(--font-num); color: #fff; }
+.wquest .won { color: #7fe38f; font-size: 17px; }
+.wprog { height: 8px; background: #4c545f; border-radius: 4px; overflow: hidden; margin-top: 3px; } .wprog u { display: block; height: 100%; background: #46c26a; }
 .wkeys { position: absolute; right: 16px; top: 16px; font-size: 14px; text-shadow: 0 1px 2px #000, 0 0 5px rgb(0 0 0 / .7); }
 .wkeys b { font: 600 13px var(--font-num); background: rgb(12 15 20 / .76); padding: 2px 6px; border-radius: 4px; margin-left: 8px; }
 .wover { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; display: grid; place-items: safe center; padding: 20px; background: rgb(10 16 26 / .5); }
@@ -331,11 +337,17 @@ section[hidden] + .whenempty { display: block; }
 #wItems button { padding: 4px; display: grid; justify-items: center; align-content: start; gap: 2px; font-size: 13px; font-weight: 500; line-height: 1.15; background: #434b57; }
 #wItems button:hover, #wItems button:focus-visible { background: #3f6fb8; }
 #wItems img { width: 52px; height: 52px; }
+#wCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 12px 0; }
+#wCards button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-content: start; text-align: left; padding: 12px 14px; font-weight: 500; font-size: 14px; line-height: 1.35; background: #434b57; }
+#wCards button:hover, #wCards button:focus-visible { background: #3f6fb8; }
+#wCards b { font-size: 17px; } #wCards em { font-style: normal; font-size: 13px; color: #ffd24a; align-self: center; } #wCards span, #wCards small { grid-column: 1 / -1; } #wCards small { font-size: 13px; color: #cdd4de; } #wCards .won small { color: #8df59a; }
 #wItems .pf { grid-template-columns: 1fr 1fr; } #wItems .pf button { justify-items: start; text-align: left; padding: 8px 10px; } #wItems .pf small { color: #cdd4de; font-size: 13px; }
 .inworld .toast { top: 70px; bottom: auto; }
 @media (max-width: 720px) { .whelp, #wItems { grid-template-columns: 1fr; } .ws { width: 11vw; height: 11vw; } .wkeys { display: none; } }
 
 @media (max-width: 1240px) { #btnWorld { font-size: 0; } #btnWorld::after { content: 'Mondo'; font-size: 13px; } }
+
+.prop .keys { display: flex; gap: 6px; } .prop .keys button { min-width: 44px; font: 600 14px var(--font-num); }
 
 /* settings of one piece, beside the scene so you see what changes */
 .wedit { position: absolute; right: 0; top: 0; bottom: 0; width: min(350px, 100%); pointer-events: auto; overflow-y: auto; background: var(--surface); color: var(--ink); font-size: 14px; user-select: text; box-shadow: 0 0 24px rgb(0 0 0 / .35); }

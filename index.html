@@ -106,11 +106,20 @@
           <div id="wItems"></div>
         </div>
       </div>
+      <div class="wover" id="wChal" hidden role="dialog" aria-label="Sfide">
+        <div class="wpanel">
+          <div class="dhead"><h2>Sfide</h2><button id="wChalClose">Torna al menu</button></div>
+          <p>Trovi la scena già pronta. Costruisci una macchina attorno e falla lavorare con i tasti dei motori: le mani non valgono.</p>
+          <div id="wCards"></div>
+          <button id="wAgain" hidden>Ricomincia da capo quella aperta</button>
+        </div>
+      </div>
       <div class="wover" id="wMenu" role="dialog" aria-label="Menu">
         <div class="wmenu">
           <div class="wtitle"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>RobotBuilder</h1></div>
           <div class="wbtns">
             <button id="wPlay" class="go">Entra e costruisci</button>
+            <button id="wSfide" class="wide">Sfide: costruisci una macchina e batti il tuo record</button>
             <button id="wNew">Nuovo mondo vuoto</button>
             <button id="wLoad">I miei progetti</button>
             <button data-ex="2">Esempio: braccio</button>
@@ -132,7 +141,10 @@
             <div><dt>R</dt><dd>gira in orizzontale</dd></div>
             <div><dt>T</dt><dd>ribalta in verticale</dd></div>
             <div><dt>R + mouse</dt><dd>tieni R e muovi: giralo come vuoi</dd></div>
-            <div><dt>P</dt><dd>prova la macchina</dd></div>
+            <div><dt>P</dt><dd>prova la macchina, e di nuovo per fermarla</dd></div>
+            <div><dt>R F, T G…</dt><dd>nella prova: due tasti per ogni motore (con Shift al massimo)</dd></div>
+            <div><dt>Clic, destro</dt><dd>nella prova: afferra un pezzo, congelalo a mezz'aria</dd></div>
+            <div><dt>X</dt><dd>nella prova: rallentatore</dd></div>
             <div><dt>C</dt><dd>torna davanti al modello</dd></div>
           </dl>
           <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>

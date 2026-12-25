@@ -203,6 +203,7 @@ export function blockBox(b) {
   return { min: [b.c[0] - P / 2, b.c[1] - P / 2, b.c[2] - P / 2], max: [b.c[0] + (b.s[0] - 0.5) * P, b.c[1] + (b.s[1] - 0.5) * P, b.c[2] + (b.s[2] - 0.5) * P] };
 }
 function blockHas(b, w) {
+  if (b.toy === 'ball') return false;
   const p = [w.x, w.y, w.z];
   for (let k = 0; k < 3; k++) {
     if (!lat(p[k] - b.c[k])) return false;
@@ -474,7 +475,15 @@ export function anchorPos(doc, a) {
   return null;
 }
 
+// Things to play with, not to build with: loose crates and balls (a block with `toy`).
+export const TOYS = {
+  crate: { name: 'Cassa', n: 3, mass: 12, color: '#b98147' },
+  heavy: { name: 'Cassa pesante', n: 3, mass: 120, color: '#7d8894' },
+  box: { name: 'Cassetta', n: 2, mass: 4, color: '#d9a860' },
+  ball: { name: 'Palla', n: 3, mass: 8, color: '#e8492e' },
+};
 export function partLabel(part) {
+  if (part.toy) return TOYS[part.toy]?.name || 'Oggetto';
   if (isBlock(part)) return `Blocco ${part.s.join('×')}`;
   if (isServo(part)) return `Servo ${part.model}`;
   return `Trave da ${part.holes} fori`;

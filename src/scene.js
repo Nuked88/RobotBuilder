@@ -279,6 +279,37 @@ export class View {
     return (this.blockTex = t);
   }
 
+  // Crates and balls: one picture per face, planks with the holes you can pin a beam to.
+  toyGeometry(kind, n) {
+    this.toyGeo ||= new Map();
+    const key = (kind === 'ball' ? 'o' : 'c') + n, w = n * P - 0.3, c = ((n - 1) * P) / 2;
+    if (!this.toyGeo.has(key)) this.toyGeo.set(key, (kind === 'ball' ? new THREE.SphereGeometry(w / 2, 36, 24) : new THREE.BoxGeometry(w, w, w)).translate(c, c, c));
+    return this.toyGeo.get(key);
+  }
+  toyTexture(kind, n) {
+    this.toyTex ||= new Map();
+    const key = kind + n;
+    if (this.toyTex.has(key)) return this.toyTex.get(key);
+    const S = 256, c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = c.height = S;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
+    if (kind === 'ball') { // panels, so you see it roll
+      x.fillStyle = '#f6efe2';
+      for (let i = 0; i < 4; i++) x.fillRect((i * S) / 4, 0, S / 8, S);
+      x.fillStyle = 'rgba(20,20,24,.85)'; x.fillRect(0, S / 2 - 7, S, 14);
+    } else {
+      for (let i = 0; i < 5; i++) { x.fillStyle = `rgba(0,0,0,${0.03 + (i % 2) * 0.07})`; x.fillRect(0, (i * S) / 5, S, S / 5); x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, (i * S) / 5 - 1, S, 3); }
+      x.strokeStyle = 'rgba(60,34,10,.55)'; x.lineWidth = 26; x.strokeRect(13, 13, S - 26, S - 26);
+      x.strokeStyle = 'rgba(0,0,0,.45)'; x.lineWidth = 3; x.strokeRect(27, 27, S - 54, S - 54); x.strokeRect(2, 2, S - 4, S - 4);
+      x.fillStyle = 'rgba(0,0,0,.5)';
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { x.beginPath(); x.arc(((i + 0.5) * S) / n, ((j + 0.5) * S) / n, (S / n) * 0.17, 0, 7); x.fill(); }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    this.toyTex.set(key, t);
+    return t;
+  }
+
   labelTexture(text) {
     this.labelTex ||= new Map();
     if (this.labelTex.has(text)) return this.labelTex.get(text);
@@ -341,7 +372,10 @@ export class View {
     for (const p of doc.parts) {
       const g = new THREE.Group();
       let mat;
-      if (isBlock(p)) {
+      if (p.toy) {
+        mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: p.toy === 'heavy' ? 0.4 : 0.7, metalness: p.toy === 'heavy' ? 0.35 : 0, map: this.toyTexture(p.toy, p.s[0]) });
+        g.add(new THREE.Mesh(this.toyGeometry(p.toy, p.s[0]), mat));
+      } else if (isBlock(p)) {
         mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[1], roughness: 0.55, map: this.blockTexture() });
         const geo = this.blockGeometry(p.s);
         g.add(new THREE.Mesh(geo, mat));

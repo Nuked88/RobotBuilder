@@ -25,10 +25,27 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | F | Impostazioni del pezzo che guardi, di fianco alla scena: misure, colore, peso, modello, limiti dei perni, fili |
 | Z | Annulla |
 | F mentre tiri un filo | Finisce il filo |
-| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, un clic afferra un pezzo e un altro lo lascia, la rotella lo avvicina o allontana |
+| P | Prova la macchina, e di nuovo P per tornare a costruire |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
 
-Si costruisce ovunque sul prato, senza pareti né basi forate. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
+Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo partono da qualsiasi faccia, anche dal fianco di una trave. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
+
+### La prova
+
+| Comando | Cosa fa |
+|---|---|
+| R F, T G, Y H… | Ogni motore ha due tasti, avanti e indietro, scritti sulla sua scheda in basso. Se ne possono tenere premuti più insieme. Si cambiano nelle impostazioni del motore (F), dove c'è anche **Scatta e torna indietro** |
+| Shift + tasto | Il motore va alla sua velocità massima |
+| Q E, rotella | Muovono il motore scelto (1-9) |
+| Tasto sinistro | Afferra un pezzo, un altro clic lo lascia. La rotella lo avvicina o allontana |
+| Tasto destro | Congela a mezz'aria il pezzo che tieni o che guardi, di nuovo destro lo libera |
+| X | Rallentatore |
+
+Nell'inventario, sotto **Da spostare**, ci sono casse, cassette e una palla: restano libere, e una macchina le può spingere, alzare o buttare giù. Le casse hanno i fori, quindi ci si può fissare una trave.
+
+### Sfide
+
+Nel menu (Esc) ci sono cinque sfide: buttare giù una torre, fare gol, alzare una cassa, posarla su un tavolo, lanciare una palla lontano. La scena è già pronta, si costruisce la macchina attorno e contano solo i motori. Il tempo o la distanza migliore restano salvati nel browser.
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
 
@@ -105,6 +122,7 @@ I dati stanno in `SERVO_MODELS` in `src/model.js`: per aggiungere un modello bas
 npm install
 npm run dev        # editor su http://localhost:5173
 npm run check      # simulazione di prova degli esempi, senza browser
+npm run check:sfide # ogni sfida si può vincere, e non si vince da sola
 npm run build      # build statica in dist/
 npm run artifact   # build per la pagina claude.ai (artifact/)
 ```

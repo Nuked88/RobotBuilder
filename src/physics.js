@@ -51,6 +51,9 @@ export class Sim {
     }
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
     this.time = 0;
+    this.frozen = new Map(); // part id -> joints kept where they are
+    this.pace = {}; // motor id -> rad/s (servo) or m/s (winch) it must not exceed for now
+    this.travel = 0; this.heard = { travel: 0, time: 0 }; // how far the motors have turned so far (rad)
     this.snaps = new Set(); // ids of strings seen jumping round a pulley
     this.setControls({}, true);
     mj.mj_forward(this.model, this.data);
@@ -63,30 +66,34 @@ export class Sim {
   setControls(c, instant = false) {
     const ctrl = this.data.ctrl;
     this.target ||= new Map();
-    const set = (a, v, speed) => {
+    const set = (a, v, max, id) => {
+      const speed = this.pace?.[id] ? Math.min(max || Infinity, this.pace[id]) : max;
       if (!speed || instant) { ctrl[a] = v; this.target.delete(a); } else this.target.set(a, { v, speed });
     };
     for (const [sid, a] of Object.entries(this.actId)) {
       const info = this.meta.strings[sid];
       const turn = (c.winch?.[info.winch] ?? 0) / 1000;
-      set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed);
+      set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed, info.winch);
     }
-    for (const [pid, a] of Object.entries(this.servoId)) set(a, ((c.servo?.[pid] ?? 0) * Math.PI) / 180, this.meta.servos[pid].speed);
+    for (const [pid, a] of Object.entries(this.servoId)) set(a, ((c.servo?.[pid] ?? 0) * Math.PI) / 180, this.meta.servos[pid].speed, pid);
   }
 
   step(seconds, drag) {
     const dt = this.model.opt.timestep;
     const n = Math.min(400, Math.max(1, Math.round(seconds / dt)));
     const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([, t]) => t >= 0);
-    const ctrl = this.data.ctrl;
+    const ctrl = this.data.ctrl, qvel = this.data.qvel, dofs = Object.values(this.servoDof), reel = new Set(Object.values(this.actId));
     for (let i = 0; i < n; i++) {
       if (drag) drag(this);
+      for (const l of this.frozen.values()) for (const j of l) { this.data.qpos.set(j.q, j.qa); this.data.qvel.fill(0, j.da, j.da + j.nv); }
       for (const [a, t] of this.target) {
-        const d = t.v - ctrl[a], lim = t.speed * dt;
-        ctrl[a] += Math.max(-lim, Math.min(lim, d));
+        const d = t.v - ctrl[a], lim = t.speed * dt, go = Math.max(-lim, Math.min(lim, d));
+        ctrl[a] += go;
+        if (reel.has(a)) this.travel += Math.abs(go) / 0.008;
       }
       const before = tids.map(([, t]) => L[t]);
       mj.mj_step(this.model, this.data);
+      for (const d of dofs) this.travel += Math.abs(qvel[d]) * dt;
       // a string that jumps to the far side of a pulley changes length by millimetres in one
       // half-millisecond step, far faster than anything can move: remember it, the app warns
       tids.forEach(([sid, t], j) => { if (Math.abs(L[t] - before[j]) > 0.002) this.snaps.add(sid); });
@@ -189,6 +196,30 @@ export class Sim {
     let mass = 0; const c = [0, 0, 0];
     for (let b = 1; b < n; b++) { mass += bm[b]; for (let k = 0; k < 3; k++) c[k] += bm[b] * xi[3 * b + k]; }
     return { mass, com: mass ? c.map((v) => (v / mass) * 1000) : [0, 0, 0] };
+  }
+
+  // Hold a piece still in space, wherever it is: every joint between it and the ground stops.
+  // False if it cannot move anyway.
+  freeze(partId) {
+    const M = this.model, out = [];
+    for (let b = this.bodyId[partId]; b > 0; b = M.body_parentid[b]) {
+      for (let j = M.body_jntadr[b], e = j + M.body_jntnum[b]; j >= 0 && j < e; j++) {
+        const free = M.jnt_type[j] === 0, qa = M.jnt_qposadr[j];
+        out.push({ qa, da: M.jnt_dofadr[j], nv: free ? 6 : 1, q: Array.from(this.data.qpos.subarray(qa, qa + (free ? 7 : 1))) });
+      }
+    }
+    if (out.length) this.frozen.set(String(partId), out);
+    return out.length > 0;
+  }
+  // The frozen pieces that move together with this one.
+  frozenWith(partId) { const w = this.model.body_weldid, b = w[this.bodyId[partId]]; return [...this.frozen.keys()].filter((id) => w[this.bodyId[id]] === b); }
+  thaw(partId) { const l = this.frozenWith(partId); for (const id of l) this.frozen.delete(id); return l.length > 0; }
+
+  // How fast the motors have been turning since you last asked, all together (rad/s).
+  motorSpeed() {
+    const h = this.heard, dt = this.time - h.time, v = dt > 0 ? (this.travel - h.travel) / dt : 0;
+    this.heard = { travel: this.travel, time: this.time };
+    return v;
   }
 
   applyForce(partId, pointWorld, force) {

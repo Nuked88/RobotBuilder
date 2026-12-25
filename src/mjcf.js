@@ -9,6 +9,7 @@ import {
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
   qInv, qMul, qRot, vadd, vsub, vscale, arr,
 } from './model.js';
+import { hillBoxes } from './terrain.js';
 
 const mm = (v) => v / 1000; // mm -> m
 const f = (...v) => v.map((x) => (+(+x).toFixed(6)).toString()).join(' ');
@@ -133,7 +134,8 @@ export function buildMJCF(doc, opts = {}) {
     freeRoots.push(c);
     bfs(c);
   }
-  if (freeRoots.length) warnings.push({ level: 'warn', text: `${freeRoots.length === 1 ? 'Un pezzo non è fissato' : freeRoots.length + ' pezzi non sono fissati'} alla base: ${freeRoots.length === 1 ? 'cadrà' : 'cadranno'}.`, ids: freeRoots.map((c) => members.get(c)[0].id) });
+  const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy)); // crates and balls are meant to be loose
+  if (adrift.length) warnings.push({ level: 'warn', text: `${adrift.length === 1 ? 'Un pezzo non è fissato' : adrift.length + ' pezzi non sono fissati'} alla base: ${adrift.length === 1 ? 'cadrà' : 'cadranno'}.`, ids: adrift.map((c) => members.get(c)[0].id) });
 
   const bodyName = (id) => `part${id}`;
   const repOf = (c) => (c === gc ? G : members.get(c)[0].id);
@@ -235,6 +237,7 @@ export function buildMJCF(doc, opts = {}) {
   const partGeom = (part) => {
     if (isBlock(part)) {
       const h = part.s.map((n) => (n * P) / 2 - 0.05), c = part.s.map((n) => ((n - 1) * P) / 2);
+      if (part.toy === 'ball') return `<geom name="geom${part.id}" type="sphere" size="${fm([h[0]])}" pos="${fm(c)}" mass="${f(part.mass / 1000)}" condim="6" friction="1 0.002 0.0003" contype="1" conaffinity="65535"/>`;
       return `<geom name="geom${part.id}" type="box" size="${fm(h)}" pos="${fm(c)}" ${part.mass > 0 ? `mass="${f(part.mass / 1000)}"` : `density="${DEFAULTS.blockDensity}"`} contype="1" conaffinity="65535"/>`;
     }
     if (isServo(part)) {
@@ -313,6 +316,7 @@ export function buildMJCF(doc, opts = {}) {
   </default>
   <worldbody>
     <geom name="floor" type="plane" pos="0 0 ${f(mm(FLOOR.z))}" size="1 1 0.01" contype="1" conaffinity="65535"/>
+${doc.parts.some((p) => p.toy) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
 ${extras.get(G).map((x) => '    ' + x).join('\n')}
 ${out.join('\n')}
   </worldbody>

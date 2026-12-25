@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "check": "node scripts/check-physics.mjs",
-    "artifact": "vite build && node scripts/make-artifact.mjs"
+    "artifact": "vite build && node scripts/make-artifact.mjs",
+    "check:sfide": "node scripts/check-challenges.mjs"
   },
   "keywords": [],
   "author": "",

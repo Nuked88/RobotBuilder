@@ -38,6 +38,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   function start(id, { whole = false, copy = false, point = null, undo = true } = {}) {
     const f = COLLS.map((k) => S.doc[k].find((o) => o.id === id)).find(Boolean);
     if (!f || S.doc.pins.includes(f)) return false;
+    if (f.fixed || (whole && S.doc.parts.includes(f) && moveSet(id, true).some((o) => o.fixed))) { toast(f.fixed ? 'Questo fa parte della sfida, resta dov\'è.' : 'La macchina è attaccata a un pezzo della sfida, che non si sposta: prendi i pezzi uno alla volta.'); return false; }
     if (undo) pushUndo();
     const doc = S.doc, isPart = doc.parts.includes(f);
     // a servo comes with what turns on its shaft
@@ -134,7 +135,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   function update(sx, sy) {
     if (!C) return;
     const s = view.pickSurface(sx, sy);
-    const h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group' });
+    const h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group', sides: C.kind !== 'wheel' });
     const key = JSON.stringify([h && [h.n, h.x, h.z, h.layer, h.sgn, h.t], h && !C.own ? 0 : s.point ? [snapP(s.point.x), snapP(s.point.y), snapP(s.point.z), s.id, Math.round(s.normal.x), Math.round(s.normal.y), Math.round(s.normal.z)] : [s.ray.direction, s.ray.origin].flatMap((v) => v.toArray().map((q) => Math.round(q * 40)))]);
     if (key === C.key) return;
     C.key = key; C.socket = null; C.onto = h ? h.part || h.servo || null : S.doc.parts.find((p) => p.id === s.id) || null;
