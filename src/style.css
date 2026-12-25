@@ -273,3 +273,59 @@ section[hidden] + .whenempty { display: block; }
 .ctl .val.hot { color: var(--warn); font-weight: 600; }
 
 .selbox { position: absolute; z-index: 11; pointer-events: none; border: 1.5px dashed var(--focus); background: color-mix(in srgb, var(--focus) 12%, transparent); border-radius: 2px; }
+
+/* ---- world mode: the stage takes the whole window, the interface is a game's */
+#app.inworld { grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr); }
+.inworld > :is(.bar, .tools, .panel, .hint), .inworld .stage > :is(.subtools, .typed, .navcube, .viewbtns, .runinfo, .tour, .welcome) { display: none !important; }
+.inworld .viewport canvas { cursor: default !important; }
+.world { position: absolute; inset: 0; pointer-events: none; color: #fff; font-size: 15px; user-select: none; }
+.world .cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); mix-blend-mode: difference; background: linear-gradient(#fff, #fff) center / 22px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 22px no-repeat; }
+.world:not([data-state="play"]) :is(.cross, .waim, .wquest, .wkeys, .wtip), .world[data-state="menu"] .wbar { visibility: hidden; }
+.waim { position: absolute; left: 50%; top: calc(50% + 24px); transform: translateX(-50%); font-weight: 600; text-shadow: 0 1px 2px #000, 0 0 6px rgb(0 0 0 / .6); }
+.whud { position: absolute; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom, 0px)); display: grid; justify-items: center; gap: 8px; padding: 0 12px; }
+.wtip { max-width: min(760px, 100%); background: rgb(12 15 20 / .72); padding: 6px 12px; border-radius: 6px; text-align: center; line-height: 1.35; }
+.wtip b { color: #ffd24a; margin-right: 4px; }
+.wbar { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; background: rgb(12 15 20 / .6); border: 2px solid #11151b; border-radius: 4px; }
+.ws { position: relative; width: 58px; height: 58px; border: 2px solid; border-color: #4c545f #aab2bd #aab2bd #4c545f; background: rgb(120 130 145 / .35); }
+.ws img { width: 100%; height: 100%; display: block; }
+.ws kbd { position: absolute; left: 4px; top: 2px; font: 600 12px var(--font-num); text-shadow: 0 1px 2px #000; }
+.ws.on { border-color: #fff; outline: 3px solid #fff; z-index: 1; background: rgb(255 255 255 / .3); }
+.wbar.motors { gap: 8px; border: 0; background: none; }
+.wm { width: 150px; padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px; background: rgb(12 15 20 / .78); border: 2px solid transparent; border-radius: 6px; }
+.wm span { font: 600 14px var(--font-num); }
+.wm i { grid-column: 1 / -1; position: relative; height: 6px; background: #4c545f; }
+.wm u { position: absolute; top: 0; bottom: 0; background: #ffd24a; }
+.wm.on { border-color: #fff; }
+.wm.none { display: block; width: auto; }
+.wquest { position: absolute; left: 16px; top: 16px; width: 270px; display: grid; gap: 4px; background: rgb(12 15 20 / .76); border-radius: 6px; padding: 11px 14px; line-height: 1.35; }
+.wquest b { color: #ffd24a; }
+.wquest small { color: #b9c1cc; font-size: 13px; }
+.wkeys { position: absolute; right: 16px; top: 16px; font-size: 14px; text-shadow: 0 1px 2px #000, 0 0 5px rgb(0 0 0 / .7); }
+.wkeys b { font: 600 13px var(--font-num); background: rgb(12 15 20 / .76); padding: 2px 6px; border-radius: 4px; margin-left: 8px; }
+.wover { position: absolute; inset: 0; pointer-events: auto; overflow-y: auto; display: grid; place-items: safe center; padding: 20px; background: rgb(10 16 26 / .5); }
+.wmenu { width: min(620px, 100%); display: grid; gap: 18px; }
+.wtitle { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.wtitle h1 { margin: 0; font-size: clamp(34px, 7vw, 52px); font-weight: 800; font-stretch: 118%; letter-spacing: -.02em; line-height: 1.05; text-shadow: 0 4px 0 rgb(0 0 0 / .45); }
+.wtitle .logo { padding: 10px 13px; gap: 6px; border-radius: 20px; } .wtitle .logo i { width: 12px; height: 12px; }
+.wbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.world button { color: #fff; background: #626b78; border: 2px solid; border-color: #939dab #3a414b #3a414b #939dab; border-radius: 3px; font-weight: 600; min-height: 44px; }
+.world button:hover { background: #3f6fb8; border-color: #7ea6e6 #23406e #23406e #7ea6e6; }
+.wbtns .go { grid-column: 1 / -1; font-size: 20px; min-height: 58px; background: #2f8f4e; border-color: #6cc487 #1c5a30 #1c5a30 #6cc487; }
+.wbtns .go:hover { background: #38a65c; border-color: #8ddba6 #1c5a30 #1c5a30 #8ddba6; }
+.wbtns .wide { grid-column: 1 / -1; }
+.whelp { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 20px; background: rgb(12 15 20 / .7); padding: 14px 16px; border-radius: 4px; font-size: 14px; }
+.whelp div { display: flex; gap: 10px; } .whelp dt { flex: 0 0 92px; font-weight: 700; color: #ffd24a; } .whelp dd { margin: 0; }
+.wsens { display: flex; align-items: center; gap: 12px; justify-content: center; } .wsens input { width: 200px; accent-color: #ffd24a; }
+.wpanel { width: min(880px, 100%); background: #2b313a; border: 2px solid; border-color: #6d7784 #171b21 #171b21 #6d7784; padding: 16px 18px; }
+.wpanel h2 { margin: 0; font-size: 22px; color: #fff; text-transform: none; letter-spacing: 0; } .wpanel p { margin: 6px 0 4px; color: #c6cdd7; }
+.wpanel h3 { margin: 12px 0 6px; font-size: 15px; }
+#wItems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 22px; }
+#wItems section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+#wItems button { padding: 4px; display: grid; justify-items: center; align-content: start; gap: 2px; font-size: 13px; font-weight: 500; line-height: 1.15; background: #434b57; }
+#wItems button:hover, #wItems button:focus-visible { background: #3f6fb8; }
+#wItems img { width: 52px; height: 52px; }
+#wItems .pf { grid-template-columns: 1fr 1fr; } #wItems .pf button { justify-items: start; text-align: left; padding: 8px 10px; } #wItems .pf small { color: #cdd4de; font-size: 13px; }
+.inworld .toast { top: 70px; bottom: auto; }
+@media (max-width: 720px) { .whelp, #wItems { grid-template-columns: 1fr; } .ws { width: 11vw; height: 11vw; } .wkeys { display: none; } }
+
+@media (max-width: 1240px) { #btnWorld { font-size: 0; } #btnWorld::after { content: 'Mondo'; font-size: 13px; } }

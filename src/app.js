@@ -1,4 +1,5 @@
 import './style.css';
+import { createWorld } from './world.js';
 import { View, THREE, stringColor } from './scene.js';
 import { ViewCube } from './viewcube.js';
 import { initPhysics, Sim } from './physics.js';
@@ -176,6 +177,7 @@ async function loadProject(p) {
   cancelDrafts();
   view.rebuild(S.doc);
   resetView(false);
+  if (S.world) S.world.respawn();
   if (S.doc.parts.length) { setTool('select', true); updateHint(); }
   schedulePreview();
   renderPanel();
@@ -223,7 +225,7 @@ function newProject(doc = emptyDoc(), name = 'Progetto senza nome') {
 let prevT = 0;
 function schedulePreview() {
   clearTimeout(prevT);
-  prevT = setTimeout(runPreview, 60);
+  prevT = setTimeout(runPreview, S.world && !S.doc.strings.length ? 400 : 60); // in the world pieces come fast: wait for a pause
 }
 function runPreview() {
   if (S.mode === 'run') return;
@@ -374,7 +376,7 @@ function hoverTarget(sx, sy, opts = {}) {
     for (const [list, t] of [[doc.winches, 'winch'], [doc.pulleys, 'pulley']]) {
       for (const w of list) {
         const n = fam(w), cw = wheelWorld(w);
-        if (depthOf(cw) > surf.distance + w.r + 6) continue;
+        if (depthOf(cw) < 1 || depthOf(cw) > surf.distance + w.r + 6) continue;
         const c = view.project(cw);
         const e1 = view.project(toWorld(n, w.x + w.r, w.z, w.layer)), e2 = view.project(toWorld(n, w.x, w.z + w.r, w.layer));
         const rpx = Math.max(Math.hypot(e1.x - c.x, e1.y - c.y), Math.hypot(e2.x - c.x, e2.y - c.y));
@@ -397,7 +399,7 @@ function hoverTarget(sx, sy, opts = {}) {
     const rd = d;
     d = Math.max(0, d - bonus);
     const depth = depthOf(p);
-    if (depth > surf.distance + 6) return; // hidden behind something
+    if (depth < 1 || depth > surf.distance + 6) return; // behind the eye, or hidden behind something
     if (!best || d < best.d - 3 || (Math.abs(d - best.d) <= 3 && depth < best.depth)) best = { ...cand, d, rd, depth };
   };
   for (const part of doc.parts) {
@@ -1022,6 +1024,7 @@ function renderSubtools() {
 const canvas = view.renderer.domElement;
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (S.world) return;
   down = { x: e.offsetX, y: e.offsetY, b: e.button, t: performance.now() };
   if (e.button === 2 && e.shiftKey && S.mode === 'edit' && S.tool === 'select' && gizAxes.length) {
     // Shift + right drag: turn the selection about the arrow nearest to the mouse
@@ -1193,6 +1196,7 @@ function rotateSelected(deg) {
 }
 
 canvas.addEventListener('pointermove', (e) => {
+  if (S.world) return;
   if (S.nodeDrag) { updateNodeDrag(e.offsetX, e.offsetY); return; }
   if (S.box) { updateBox(e.offsetX, e.offsetY); return; }
   if (S.rot) { updateRotate(e.offsetX, e.offsetY); return; }
@@ -1211,7 +1215,8 @@ canvas.addEventListener('pointermove', (e) => {
 
 function dragBlock(sx, sy) {
   const d = S.blockDraft;
-  const p = view.planeThrough(sx, sy, new THREE.Vector3(...d.normal), new THREE.Vector3(...d.a));
+  // along the face you pressed on, so that looking at it from low down does not skip cells
+  const p = view.planeThrough(sx, sy, new THREE.Vector3(...d.normal), new THREE.Vector3(...d.a.map((v, k) => v - d.normal[k] * P / 2)));
   if (p) d.b = [p.x, p.y, p.z].map((v, k) => (d.normal[k] ? d.a[k] : clamp(snapP(v), d.a[k] - 39 * P, d.a[k] + 39 * P)));
   if (S.typed.v) {
     // the typed length goes along the direction you are dragging
@@ -1223,6 +1228,7 @@ function dragBlock(sx, sy) {
 }
 
 canvas.addEventListener('pointerup', (e) => {
+  if (S.world) return;
   if (!S.draw && !S.rot) typedReset();
   if (S.nodeDrag) { endNodeDrag(); down = null; return; }
   if (S.box) { endBox(); down = null; return; }
@@ -1248,12 +1254,12 @@ canvas.addEventListener('pointerup', (e) => {
   onClick(e.offsetX, e.offsetY, e.detail >= 2, e.shiftKey);
 });
 canvas.addEventListener('dblclick', (e) => {
-  if (S.mode !== 'edit' || S.tool !== 'select') return;
+  if (S.world || S.mode !== 'edit' || S.tool !== 'select') return;
   const hit = view.pickObject(e.offsetX, e.offsetY);
   if (hit?.kind === 'part') selectMany(attachedTo(hit.id));
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-canvas.addEventListener('pointerleave', () => { if (!S.draw && !S.stringDraft && !S.blockDraft) clearGhost(); setHover(null); });
+canvas.addEventListener('pointerleave', () => { if (S.world) return; if (!S.draw && !S.stringDraft && !S.blockDraft) clearGhost(); setHover(null); });
 
 function onClick(sx, sy, dbl, shift) {
   if (S.mode === 'run') return;
@@ -1279,7 +1285,7 @@ function onClick(sx, sy, dbl, shift) {
 
 // ------------------------------------------------------------------ keyboard
 let lastMouse = null;
-canvas.addEventListener('pointermove', (e) => { lastMouse = { x: e.offsetX, y: e.offsetY }; if (S.typed.v || S.typed.a) showTyped(); });
+canvas.addEventListener('pointermove', (e) => { if (S.world) return; lastMouse = { x: e.offsetX, y: e.offsetY }; if (S.typed.v || S.typed.a) showTyped(); });
 
 // ---- typed dimensions: while you draw a beam or pull an arrow, a pad or a new block, type the
 // number of holes and press Enter, as in a CAD. For a beam, Tab switches to the angle.
@@ -1328,6 +1334,7 @@ function typedKey(e, k) {
 }
 const NUDGE = { arrowleft: [-P, 0, 0], arrowright: [P, 0, 0], arrowup: [0, 0, P], arrowdown: [0, 0, -P], pageup: [0, P, 0], pagedown: [0, -P, 0] };
 window.addEventListener('keydown', (e) => {
+  if (S.world) return; // world.js has its own keys
   if (e.target.matches('input:not([type=checkbox]), select, textarea')) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -1519,6 +1526,7 @@ function updateGizmo() {
   updateNodes();
   gizmo.clear();
   gizAxes = [];
+  if (S.world) return;
   if (S.mode !== 'edit' || S.tool !== 'select') return;
   const ids = new Set(selIds());
   const sel = { parts: S.doc.parts.filter((p) => ids.has(p.id)), pulleys: S.doc.pulleys.filter((p) => ids.has(p.id)), winches: S.doc.winches.filter((p) => ids.has(p.id)) };
@@ -2026,7 +2034,7 @@ function insertPrefab(pf) {
   selectMany(made);
   setTab('lib');
   view.isoView();
-  toast(!fits ? `${pf.name} inserito sopra al modello, di fianco non c'era posto: trascinalo via.` : `${pf.name} inserito e selezionato: trascinalo dove serve.`);
+  toast(S.world ? `${pf.name} inserito accanto al modello.` : !fits ? `${pf.name} inserito sopra al modello, di fianco non c'era posto: trascinalo via.` : `${pf.name} inserito e selezionato: trascinalo dove serve.`);
 }
 function renderLib() {
   const el = $('lib');
@@ -2349,6 +2357,30 @@ function liveStart() {
   $('controls').querySelector('p.empty')?.remove();
   toast('Simulazione avviata per mostrarti la posizione. Premi ■ per tornare a costruire.');
 }
+// How far each motor can be sent.
+function winchMax(w, list) {
+  const lens = list.filter((x) => x.wind === 1).map((x) => (S.preview?.lengths?.[x.s.id] ?? S.sim?.lengths?.[x.s.id] ?? 0.1) * 1000);
+  return Math.max(10, Math.floor(Math.min(winchTravel(w), Math.min(...(lens.length ? lens : [60])) * 0.8)));
+}
+const servoRange = (sv) => [Math.max(sv.travel[0], sv.range ? sv.range[0] : -Infinity), Math.min(sv.travel[1], sv.range ? sv.range[1] : Infinity)];
+// The same motors as the sliders, for whoever drives them some other way (the world).
+function motorList() {
+  const out = [], put = (c, id) => (v) => { c[id] = v; S.sim?.setControls(S.controls); markDirty(); };
+  let n = 0;
+  for (const w of S.doc.winches) {
+    const list = winchStrings(w);
+    if (!list.length) continue;
+    const c = S.controls.winch, get = () => c[w.id] ?? 0;
+    out.push({ kind: 'winch', id: w.id, name: w.name || `Verricello ${++n}`, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
+  }
+  n = 0;
+  for (const o of servoList()) {
+    const [lo, hi] = servoRange(servoParams(o)), c = S.controls.servo, get = () => clamp(c[o.id] ?? 0, lo, hi);
+    out.push({ kind: 'servo', id: o.id, name: o.name || `Servo ${++n}`, lo, hi, get, set: put(c, o.id), text: () => `${fmt(get(), 0)}°` });
+  }
+  return out;
+}
+
 function renderControls() {
   if (S.keepCtl) return;
   const el = $('controls');
@@ -2358,9 +2390,7 @@ function renderControls() {
   for (const w of doc.winches) {
     const list = winchStrings(w);
     if (!list.length) continue;
-    const lens = list.filter((x) => x.wind === 1).map((x) => (S.preview?.lengths?.[x.s.id] ?? S.sim?.lengths?.[x.s.id] ?? 0.1) * 1000);
-    const max = Math.max(10, Math.floor(Math.min(winchTravel(w), Math.min(...(lens.length ? lens : [60])) * 0.8)));
-    items.push({ kind: 'winch', w, list, max });
+    items.push({ kind: 'winch', w, list, max: winchMax(w, list) });
   }
   for (const o of servoList()) items.push({ kind: 'servo', o });
   if (!items.length) {
@@ -2387,7 +2417,7 @@ function renderControls() {
       box.dataset.winch = it.w.id;
     } else {
       const o = it.o, sv = servoParams(o);
-      const lo = Math.max(sv.travel[0], sv.range ? sv.range[0] : -Infinity), hi = Math.min(sv.travel[1], sv.range ? sv.range[1] : Infinity);
+      const [lo, hi] = servoRange(sv);
       const id = `ctl_p${o.id}`;
       const v = clamp(S.controls.servo[o.id] ?? 0, lo, hi);
       box.innerHTML = `<div class="row"><label class="name" for="${id}">Servo ${++ns}${o.model ? ' · ' + o.model : ''}</label><span class="val" data-v>${fmt(v, 0)}°</span></div>
@@ -2822,6 +2852,17 @@ darkQuery.addEventListener('change', applyTheme);
 new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 applyTheme();
 
+// ------------------------------------------------------------------ the world: building from the inside
+const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a cinghia'], [armDemo, 'Braccio con due servo']];
+const world = createWorld({
+  S, view, $, toast, hoverTarget, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, startMove, updateMove, endMove, updateNodes,
+  finishString, removeObject, rotateSelected, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
+  newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]),
+  left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
+});
+$('btnWorld').onclick = () => { $('welcome').hidden = true; if (S.tour) tourEnd(); world.enter(); };
+$('wWorld').onclick = $('btnWorld').onclick;
+
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
 let labelT = 0;
@@ -2863,8 +2904,9 @@ function frame(now) {
     labelT = now;
     view.setLabels([...nodeLabels, ...ghostLabels, ...(S.measure?.b && S.measure.label ? [S.measure.label] : []), ...(S.showCom && S.comLabel ? [S.comLabel] : [])]);
   }
+  if (S.world) world.tick(dt, now);
   view.render();
-  cube.render();
+  if (!S.world) cube.render();
   requestAnimationFrame(frame);
 }
 let inspT = 0;
@@ -2898,11 +2940,14 @@ async function boot() {
     const pick = list.find((p) => p.id === lastId) || list[0];
     if (pick) { const full = await store.load(pick.id); if (full) { loadProject(full); loaded = true; } }
   } catch { /* first run or offline */ }
-  if (!loaded) { $('welcome').hidden = false; schedulePreview(); renderPanel(); }
+  if (!loaded) { schedulePreview(); renderPanel(); }
+  let mode = 'world';
+  try { mode = localStorage.getItem('robotbuilder.mode') || 'world'; } catch { /* ignore */ }
+  if (mode === 'world') world.enter(true); else if (!loaded) $('welcome').hidden = false;
   updateHint();
 }
 boot();
-window.__rb = { S, view };
+window.__rb = { S, view, world };
 
 window.addEventListener('beforeunload', () => { if (S.dirty) saveNow(); });
 

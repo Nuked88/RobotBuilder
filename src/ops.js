@@ -277,3 +277,27 @@ export function rotateItems(doc, items, k, deg, pivot) {
   }
   return true;
 }
+
+// Take one cell out of a block: what is left becomes up to six smaller blocks that touch, so they
+// stay glued. The biggest piece keeps the id and the name; strings tied to the block move to the
+// piece that holds their point. `cell` is the index of the cell along x, y, z.
+export function carveCell(doc, b, cell) {
+  const boxes = [];
+  let lo = [0, 0, 0], hi = b.s.map((v) => v - 1);
+  for (const k of [0, 1, 2].sort((i, j) => b.s[j] - b.s[i])) {
+    if (cell[k] > lo[k]) { const h = [...hi]; h[k] = cell[k] - 1; boxes.push([[...lo], h]); }
+    if (cell[k] < hi[k]) { const l = [...lo]; l[k] = cell[k] + 1; boxes.push([l, [...hi]]); }
+    lo = [...lo]; hi = [...hi]; lo[k] = hi[k] = cell[k];
+  }
+  const vol = (s) => s[0] * s[1] * s[2], whole = vol(b.s), at = doc.parts.indexOf(b), c0 = [...b.c];
+  const made = boxes.map(([l, h]) => ({ ...b, c: l.map((v, k) => c0[k] + v * P), s: h.map((v, k) => v - l[k] + 1) })).sort((p, q) => vol(q.s) - vol(p.s));
+  made.forEach((p, i) => { if (i) { p.id = doc.nextId++; delete p.name; } if (b.mass > 0) p.mass = Math.round((b.mass * vol(p.s) / whole) * 100) / 100; });
+  doc.parts.splice(at, 1, ...made);
+  for (const st of doc.strings) for (const a of st.anchors) {
+    if (a.t !== 'pt' || a.part !== b.id) continue;
+    const w = a.p.map((v, k) => v + c0[k]);
+    const home = made.find((p) => w.every((v, k) => v > p.c[k] - P / 2 - 0.6 && v < p.c[k] + (p.s[k] - 0.5) * P + 0.6));
+    if (home) { a.part = home.id; a.p = w.map((v, k) => +(v - home.c[k]).toFixed(3)); } else a.part = -1; // went with the cell: pruned
+  }
+  return made;
+}

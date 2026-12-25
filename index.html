@@ -1,4 +1,5 @@
 <title>RobotBuilder</title>
+<meta name="claude:search" content="Gioco di costruzioni 3D in prima persona per progettare robot e meccanismi, in stile Minecraft. Si cammina e si vola nel mondo, si posano blocchi, travi, servo, pulegge, fili e verricelli, e si provano le macchine con una vera simulazione fisica. Include anche una vista da CAD con misure, albero dei pezzi e distinta.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -7,6 +8,7 @@
     <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span>RobotBuilder</span></div>
     <input id="projName" class="projname" value="Progetto senza nome" aria-label="Nome del progetto" spellcheck="false">
     <span id="saveState" class="savestate" title="">Non salvato</span>
+    <button id="btnWorld" class="primary" title="Entra nel mondo 3D: cammina, vola e costruisci in prima persona">Entra nel mondo</button>
     <div class="spacer"></div>
     <div class="group">
       <button id="btnUndo" class="icon" title="Annulla (Ctrl+Z)" aria-label="Annulla"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
@@ -84,6 +86,49 @@
       <button id="btnPause" class="chip">Pausa</button>
       <label class="chip">Velocità <select id="selSpeed"><option value="0.1">0,1×</option><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option></select></label>
     </div>
+    <div class="world" id="world" data-state="menu" hidden>
+      <div class="cross" aria-hidden="true"></div>
+      <div class="waim" id="wAim"></div>
+      <div class="wquest" id="wQuest" hidden></div>
+      <div class="whud">
+        <div class="wtip"><b id="wName"></b> <span id="wTip"></span></div>
+        <div class="wbar" id="wBar"></div>
+      </div>
+      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi <b>P</b> prova <b>Z</b> annulla <b>C</b> torna al modello <b>Esc</b> menu</div>
+      <div class="wover" id="wInv" hidden role="dialog" aria-label="Tutti i pezzi">
+        <div class="wpanel winv">
+          <div class="dhead"><h2>Tutti i pezzi</h2><button id="wInvClose">Torna a costruire (E)</button></div>
+          <p>Clic: lo prendi in mano. Un numero da 1 a 9 mentre ci sei sopra: va in quel posto della barra.</p>
+          <div id="wItems"></div>
+        </div>
+      </div>
+      <div class="wover" id="wMenu" role="dialog" aria-label="Menu">
+        <div class="wmenu">
+          <div class="wtitle"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>RobotBuilder</h1></div>
+          <div class="wbtns">
+            <button id="wPlay" class="go">Entra e costruisci</button>
+            <button id="wNew">Nuovo mondo vuoto</button>
+            <button id="wLoad">I miei progetti</button>
+            <button data-ex="2">Esempio: braccio</button>
+            <button data-ex="0">Esempio: dito</button>
+            <button id="wCad" class="wide">Vista progetto, per misure e dettagli</button>
+          </div>
+          <dl class="whelp">
+            <div><dt>W A S D</dt><dd>cammina (W due volte: corri)</dd></div>
+            <div><dt>Mouse</dt><dd>guardati attorno</dd></div>
+            <div><dt>Destro</dt><dd>posa quello che hai in mano</dd></div>
+            <div><dt>Sinistro</dt><dd>rompi (con Shift: tutto il pezzo)</dd></div>
+            <div><dt>Centrale</dt><dd>prendi in mano il pezzo che guardi</dd></div>
+            <div><dt>Rotella, 1-9</dt><dd>scegli cosa tenere in mano</dd></div>
+            <div><dt>Spazio</dt><dd>salta (due volte: vola)</dd></div>
+            <div><dt>Shift</dt><dd>cammina piano, in volo scendi</dd></div>
+            <div><dt>R</dt><dd>ruota</dd></div>
+            <div><dt>P</dt><dd>prova la macchina</dd></div>
+          </dl>
+          <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
+        </div>
+      </div>
+    </div>
     <div class="welcome" id="welcome" hidden>
       <div class="card">
         <h1>Costruisci come coi mattoncini, poi premi Simula</h1>
@@ -96,8 +141,9 @@
         </ol>
         <p class="mouse">Tasto destro: ruota la vista · rotella: zoom · tasto centrale: sposta · 1–9: attrezzi · Ctrl+Z: annulla</p>
         <div class="actions">
-          <button id="wEmpty" class="primary">Parti da zero</button>
-          <button id="wTour" class="primary">Tutorial guidato (3 minuti)</button>
+          <button id="wWorld" class="primary">Entra nel mondo 3D</button>
+          <button id="wEmpty">Parti da zero</button>
+          <button id="wTour">Tutorial guidato (3 minuti)</button>
           <button id="wExample3">Esempio: braccio con due servo</button>
           <button id="wExample">Esempio: dito con elastici</button>
           <button id="wExample2">Esempio: dito a cinghia</button>

@@ -67,8 +67,23 @@ export class View {
     new ResizeObserver(() => this.resize()).observe(container);
   }
 
+  // First person: the camera is moved by the player (world.js), not by the orbit controls.
+  setFirstPerson(on) {
+    this.setOrthographic(false);
+    this.camAnim = null;
+    this.fp = on;
+    this.controls.enabled = !on;
+    Object.assign(this.persp, on ? { fov: 72, near: 0.6, far: 6000 } : { fov: 35, near: 1, far: 5000 });
+    this.persp.updateProjectionMatrix();
+    this.scene.fog = on ? new THREE.Fog(0xc6def7, 620, 1500) : null;
+    this.shadowFloor.visible = !on;
+    if (!on) { this.sun.position.set(-150, -260, 380); this.sun.target.position.set(0, 0, 0); this.sun.target.updateMatrixWorld(); }
+    this.setTheme(this.dark);
+  }
+
   setTheme(dark) {
     this.dark = dark;
+    if (this.fp) dark = false; // it is always day in the world
     this.scene.background = new THREE.Color(dark ? 0x1b1e23 : 0xe9ecef);
     if (this.boardMat) {
       this.boardMat.color.set(dark ? 0x4a515b : 0xe4e7ec);
@@ -82,6 +97,7 @@ export class View {
   isoView(animate = true) { this.frame(new THREE.Vector3(-0.6, -1, 0.72), animate); }
 
   frame(dir, animate = true) {
+    if (this.fp) return;
     const b = this.doc ? docBounds(this.doc) : null;
     dir = dir.clone().normalize();
     const front = Math.abs(dir.y) > 0.99;
@@ -193,15 +209,15 @@ export class View {
     this.scene.add(holes);
     // baseplate in front of the wall: the ground to build up from
     const depth = BEAM_W / 2 - (FLOOR.y0 - P);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(w, depth, P), this.boardMat);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(FLOOR.x1 - FLOOR.x0 + 2 * P, depth, P), this.boardMat);
     plate.position.set((FLOOR.x0 + FLOOR.x1) / 2, BEAM_W / 2 - depth / 2, FLOOR.z - P / 2);
     plate.receiveShadow = true;
     plate.userData.surface = 'floor';
     this.scene.add(plate);
-    const ny = Math.round((FLOOR.y1 - FLOOR.y0) / P) + 1;
-    const fholes = new THREE.InstancedMesh(new THREE.CircleGeometry(HOLE_R * 0.6, 16), this.holeMat, nx * ny);
+    const ny = Math.round((FLOOR.y1 - FLOOR.y0) / P) + 1, nfx = Math.round((FLOOR.x1 - FLOOR.x0) / P) + 1;
+    const fholes = new THREE.InstancedMesh(new THREE.CircleGeometry(HOLE_R * 0.6, 16), this.holeMat, nfx * ny);
     k = 0;
-    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nfx; i++) for (let j = 0; j < ny; j++) {
       m.makeTranslation(FLOOR.x0 + i * P, FLOOR.y0 + j * P, FLOOR.z + 0.05);
       fholes.setMatrixAt(k++, m);
     }
@@ -213,6 +229,7 @@ export class View {
     floor.receiveShadow = true;
     floor.raycast = () => {};
     this.scene.add(floor);
+    this.shadowFloor = floor;
   }
 
   beamGeometry(n) {
@@ -442,9 +459,15 @@ export class View {
   }
 
   makePin(pin) {
-    const g = new THREE.Group();
     const lo = Math.min(pin.lo, pin.hi), hi = Math.max(pin.lo, pin.hi);
-    const len = (hi - lo) * LAYER + BEAM_W + 1.2;
+    const { g, mat } = this.pinMesh(pin, (hi - lo) * LAYER + BEAM_W + 1.2);
+    setQuat(g, famQuat(fam(pin)));
+    const carrier = this.carrierFor({ kind: 'pinmem', pin });
+    this.attach(g, carrier, toWorld(fam(pin), pin.x, pin.z, (lo + hi) / 2));
+    return { group: g, mat };
+  }
+  pinMesh(pin, len) {
+    const g = new THREE.Group();
     const color = pin.type === 'weld' ? 0xb3261e : pin.type === 'servo' ? 0x1e5bd6 : 0x6d737c;
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
     const shaft = new THREE.Mesh(pin.type === 'weld' ? new THREE.BoxGeometry(HOLE_R * 1.3, len, HOLE_R * 1.3) : new THREE.CylinderGeometry(HOLE_R * 0.92, HOLE_R * 0.92, len, 20), mat);
@@ -460,13 +483,17 @@ export class View {
       g.add(body);
     }
     g.traverse((o) => { if (o.isMesh) o.userData = { id: pin.id, kind: 'pin' }; });
-    setQuat(g, famQuat(fam(pin)));
-    const carrier = this.carrierFor({ kind: 'pinmem', pin });
-    this.attach(g, carrier, toWorld(fam(pin), pin.x, pin.z, (lo + hi) / 2));
-    return { group: g, mat };
+    return { g, mat };
   }
 
   makeWheel(item, kind) {
+    const g = this.wheelMesh(item, kind);
+    setQuat(g, famQuat(fam(item), 0, item.dir || 1));
+    const carrier = this.carrierFor(item);
+    this.attach(g, carrier, wheelWorld(item));
+    return { group: g, mat: g.userData.mat };
+  }
+  wheelMesh(item, kind) {
     const g = new THREE.Group();
     const r = item.r;
     const w = BEAM_W - 0.8;
@@ -496,10 +523,7 @@ export class View {
       g.userData.mat = mat;
     }
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData = { id: item.id, kind }; } });
-    setQuat(g, famQuat(fam(item), 0, item.dir || 1));
-    const carrier = this.carrierFor(item);
-    this.attach(g, carrier, wheelWorld(item));
-    return { group: g, mat: g.userData.mat };
+    return g;
   }
 
   // ---------------------------------------------------------------- strings
@@ -738,8 +762,14 @@ export class View {
 
   render() {
     if (this.camAnim) this.stepCamAnim();
-    else this.controls.update();
+    else if (!this.fp) this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    if (this.fp && this.hand) { // what you hold, drawn over everything
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.hand.scene, this.hand.camera);
+      this.renderer.autoClear = true;
+    }
     this.labels.render(this.scene, this.camera);
   }
 
@@ -803,6 +833,15 @@ export class View {
     let best = null;
     for (const [id, line] of this.stringLines) {
       const pts = line.userData.pts || [];
+      if (this.fp) { // up close: a string is hit when the ray passes near it and nothing is in front
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const d2 = rc.ray.distanceSqToSegment(a.set(...pts[i]), b.set(...pts[i + 1]), q);
+          const dist = q.distanceTo(rc.ray.origin);
+          if (d2 < 1.6 ** 2 + (dist * 0.006) ** 2 && dist < (hits[0]?.distance ?? Infinity) + 1.5 && (!best || d2 < best.d)) best = { d: d2, id, point: q.clone() };
+        }
+        continue;
+      }
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = this.project({ x: pts[i][0], y: pts[i][1], z: pts[i][2] });
         const b = this.project({ x: pts[i + 1][0], y: pts[i + 1][1], z: pts[i + 1][2] });
@@ -810,7 +849,7 @@ export class View {
         if (d < 7 && (!best || d < best.d)) best = { d, id };
       }
     }
-    if (best) return { id: best.id, kind: 'string' };
+    if (best) return { id: best.id, kind: 'string', point: best.point };
     if (hits.length) return { id: hits[0].object.userData.id, kind: hits[0].object.userData.kind, point: hits[0].point, object: hits[0].object };
     return null;
   }

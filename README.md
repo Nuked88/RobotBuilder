@@ -4,7 +4,26 @@ Un banco di lavoro 3D "stile Lego Technic" per progettare meccanismi con fili e 
 
 Si costruisce come coi mattoncini: clicchi una faccia e il pezzo ci si appoggia sopra, in qualsiasi direzione. Tutto sta su un reticolo di fori con passo di 8 mm: blocchi, travi forate, perni lisci (cerniera), perni a croce (bloccati), servo standard, pulegge, fili, elastici e verricelli. La fisica è [MuJoCo](https://mujoco.org) compilato in WebAssembly (`@mujoco/mujoco`, binding ufficiali DeepMind): l'editor genera un modello MJCF e lo simula direttamente nel browser.
 
-## Come si usa
+## Il mondo
+
+La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e costruisci dove guardi. È lo stesso progetto della vista da CAD, con la stessa fisica; **Entra nel mondo** in alto e **Vista progetto** nel menu passano dall'una all'altra.
+
+| Comando | Cosa fa |
+|---|---|
+| W A S D, mouse | Cammina e guardati attorno (due volte W: corri) |
+| Spazio, Shift | Salta, cammina piano. Due volte Spazio: vola, poi Spazio sale e Shift scende |
+| Tasto destro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco o tiri una trave |
+| Tasto sinistro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
+| Tasto centrale | Prende in mano il pezzo che guardi |
+| Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
+| R, Z | Ruota, annulla |
+| F | Finisce il filo |
+| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, tasto destro afferra un pezzo |
+| C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
+
+Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
+
+## Come si usa la vista progetto
 
 | Attrezzo | Tasto | Cosa fa |
 |---|---|---|
