@@ -283,8 +283,15 @@ section[hidden] + .whenempty { display: block; }
 .world:not([data-state="play"]) :is(.cross, .waim, .wquest, .wkeys, .wtip), .world[data-state="menu"] .wbar { visibility: hidden; }
 .waim { text-align: center; white-space: nowrap; position: absolute; left: 50%; top: calc(50% + 24px); transform: translateX(-50%); font-weight: 600; text-shadow: 0 1px 2px #000, 0 0 6px rgb(0 0 0 / .6); }
 .whud { position: absolute; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom, 0px)); display: grid; justify-items: center; gap: 8px; padding: 0 12px; }
-.wtip { max-width: min(760px, 100%); background: rgb(12 15 20 / .72); padding: 6px 12px; border-radius: 6px; text-align: center; line-height: 1.35; }
-.wtip b { color: #ffd24a; margin-right: 4px; }
+.waim.ok { color: #8df59a; } .waim.warn { color: #ffcf6b; } .waim.bad { color: #ff9a8d; }
+.wtip { max-width: 100%; display: grid; justify-items: center; gap: 5px; text-shadow: 0 1px 2px #000, 0 0 5px rgb(0 0 0 / .7); }
+.wtip b { color: #ffd24a; }
+#wTip { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; background: rgb(12 15 20 / .72); padding: 7px 14px; border-radius: 8px; }
+#wTip:empty { display: none; }
+#wTip span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#wTip i { font-style: normal; margin-left: 2px; }
+#wTip kbd { font: 700 13px var(--font-num); color: #15181d; background: #f1f3f6; border-bottom: 3px solid #a9b2be; border-radius: 5px; min-width: 24px; padding: 2px 6px 1px; text-align: center; text-shadow: none; }
+#wTip svg { width: 18px; height: 25px; fill: none; stroke: #f1f3f6; stroke-width: 1.6; } #wTip svg path, #wTip svg .on { fill: #ffd24a; stroke: none; }
 .wbar { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; background: rgb(12 15 20 / .6); border: 2px solid #11151b; border-radius: 4px; }
 .ws { position: relative; width: 58px; height: 58px; border: 2px solid; border-color: #4c545f #aab2bd #aab2bd #4c545f; background: rgb(120 130 145 / .35); }
 .ws img { width: 100%; height: 100%; display: block; }

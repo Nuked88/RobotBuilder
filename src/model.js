@@ -55,7 +55,7 @@ export function winchForce(w) {
 export const layerY = (L) => -L * LAYER;
 
 export function emptyDoc() {
-  return { app: 'RobotBuilder', version: 2, nextId: 1, parts: [], pins: [], pulleys: [], winches: [], strings: [], settings: { gravity: true, noWall: true } };
+  return { app: 'RobotBuilder', version: 2, nextId: 1, parts: [], pins: [], pulleys: [], winches: [], strings: [], glue: [], settings: { gravity: true, noWall: true } };
 }
 
 export function newId(doc) { return doc.nextId++; }
@@ -234,6 +234,14 @@ export function solidBox(part) {
   if (isServo(part)) return servoBox(part);
   return null;
 }
+// The same, but a servo takes up whole cells: its case is a little smaller than the lattice, and
+// the shaft has to stay on it. What is left between the case and its neighbour gets filled with glue.
+export function cellBox(part) {
+  const b = solidBox(part);
+  if (!b || !isServo(part)) return b;
+  const at = (v, f) => f((v - P / 2) / P) * P + P / 2;
+  return { min: b.min.map((v) => at(v + 0.3, Math.floor)), max: b.max.map((v) => at(v - 0.3, Math.ceil)) };
+}
 // Do two boxes share volume (more than `slack` mm on every axis)?
 export function boxesOverlap(a, b, slack = 0.5) {
   for (let k = 0; k < 3; k++) if (Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) <= slack) return false;
@@ -266,10 +274,73 @@ export function servoMount(doc, servo) {
   return holeAt(doc, fam(servo), servo.x, servo.z, servo.layer - (servo.dir || 1) * (sp.layers + 1)) || { kind: 'world' };
 }
 
+// Where two pieces touch, whatever the way they are turned: {p: point, k: axis across the contact},
+// or null. `b` can be 'G', the ground.
+const clampTo = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+export function contact(a, b) {
+  if (b !== 'G' && isBeam(b) && !isBeam(a)) return contact(b, a);
+  const pts = [];
+  const mean = (k) => (pts.length ? { p: [0, 1, 2].map((i) => pts.reduce((s, q) => s + q[i], 0) / pts.length), k } : null);
+  const holes = (p) => Array.from({ length: p.holes }, (_, i) => arr(holeWorld(p, i)));
+  const across = (v) => { const m = v.map(Math.abs); return m.indexOf(Math.max(...m)); };
+  let k = 2;
+  if (b === 'G') {
+    if (!isBeam(a)) { const s = solidBox(a); return cellBox(a).min[2] <= FLOOR.z + 0.9 ? { p: [(s.min[0] + s.max[0]) / 2, (s.min[1] + s.max[1]) / 2, FLOOR.z], k, fill: gapBox(s, { min: [...s.min.slice(0, 2), FLOOR.z - 9], max: [...s.max.slice(0, 2), FLOOR.z] }, k) } : null; }
+    for (const h of holes(a)) if (h[2] <= FLOOR.z + P / 2 + 1.2) pts.push([h[0], h[1], FLOOR.z]);
+    return mean(k);
+  }
+  if (isBeam(b)) { // two beams: every hole of one against the line of the other
+    for (const [u, v] of [[a, b], [b, a]]) {
+      const p0 = arr(holeWorld(v, 0)), d = vsub(arr(holeWorld(v, v.holes - 1)), p0), L = vdot(d, d) || 1;
+      for (const h of holes(u)) {
+        const q = vadd(p0, vscale(d, clampTo(vdot(vsub(h, p0), d) / L, 0, 1))), w = vsub(h, q);
+        if (Math.hypot(...w) <= P + 1) { pts.push(vscale(vadd(h, q), 0.5)); k = across(w); }
+      }
+    }
+    return mean(k);
+  }
+  const box = cellBox(b);
+  if (isBeam(a)) {
+    for (const h of holes(a)) {
+      const q = h.map((v, i) => clampTo(v, box.min[i], box.max[i])), w = vsub(h, q);
+      if (Math.hypot(...w) <= P / 2 + 1.2) { pts.push(q); k = across(w); }
+    }
+    return mean(k);
+  }
+  const s = cellBox(a);
+  if (!boxesTouch(s, box)) return null;
+  const lo = s.min.map((v, i) => Math.max(v, box.min[i])), hi = s.max.map((v, i) => Math.min(v, box.max[i])), size = vsub(hi, lo);
+  k = size.indexOf(Math.min(...size));
+  return { p: vscale(vadd(lo, hi), 0.5), k, fill: gapBox(solidBox(a), solidBox(b), k) };
+}
+// What is empty between two solids facing each other across axis k, if it is more than a crack.
+function gapBox(a, b, k) {
+  const [u, v] = a.min[k] < b.min[k] ? [a, b] : [b, a];
+  if (v.min[k] - u.max[k] < 0.8) return null;
+  const min = [], max = [];
+  for (let i = 0; i < 3; i++) { min[i] = i === k ? u.max[k] : Math.max(a.min[i], b.min[i]); max[i] = i === k ? v.min[k] : Math.min(a.max[i], b.max[i]); }
+  return max.every((q, i) => q - min[i] > 0.5) ? { min, max } : null;
+}
+// Pieces glued by hand where no hole lines up (doc.glue, pairs of ids, 'G' = the ground). The glue
+// holds as long as they touch, and gives way to a pin that lets them turn or to a servo shaft.
+export function stuckPairs(doc) {
+  if (!doc.glue?.length) return [];
+  const byId = new Map(doc.parts.map((p) => [p.id, p])), key = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`), free = new Set(), out = [];
+  for (const pin of doc.pins) if (pin.type !== 'weld') { const m = pinMembers(doc, pin).map((q) => (q.kind === 'part' ? q.part.id : 'G')); for (const a of m) for (const b of m) free.add(key(a, b)); }
+  for (const s of doc.parts) if (isServo(s)) for (const m of shaftMembers(doc, s)) free.add(key(s.id, m.id));
+  for (const [a, b] of doc.glue) {
+    const pa = byId.get(a), pb = b === 'G' ? 'G' : byId.get(b);
+    if (!pa || !pb || free.has(key(a, b)) || pa.glue === false || pb.glue === false) continue;
+    const at = contact(pa, pb);
+    if (at) out.push({ a, b, ...at });
+  }
+  return out;
+}
+
 // Rigid joins that need no pin: solids (blocks, servo cases) stick to the solids and the
 // ground they touch, and a servo to what it is mounted on. Pairs [a, b] of part ids, 'G' = fixed.
 export function glueLinks(doc) {
-  const out = [];
+  const out = stuckPairs(doc).map(({ a, b }) => [a, b]);
   const solids = doc.parts.filter((p) => !isBeam(p)).map((p) => ({ p, box: solidBox(p), glue: p.glue !== false }));
   for (let i = 0; i < solids.length; i++) {
     const a = solids[i];
@@ -435,6 +506,10 @@ export function prune(doc) {
   }
   doc.strings = doc.strings.filter((s) => s.anchors.length >= 2);
   doc.pins = doc.pins.filter((p) => pinMembers(doc, p).length > 0);
+  if (doc.glue?.length) { // only what still touches: glue does not come back when a piece returns
+    const on = new Set(stuckPairs(doc).map(({ a, b }) => `${a}|${b}`));
+    doc.glue = doc.glue.filter(([a, b]) => on.has(`${a}|${b}`));
+  }
 }
 
 // World bounding box of the whole design: {min, max} or null when empty.

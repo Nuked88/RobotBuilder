@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
   P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
-  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, SERVO_GAP, wheelWorld,
+  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -69,6 +69,7 @@ export class View {
 
   // First person: the camera is moved by the player (world.js), not by the orbit controls.
   setFirstPerson(on) {
+    this.setGlide(null);
     this.setOrthographic(false);
     this.camAnim = null;
     this.fp = on;
@@ -333,6 +334,7 @@ export class View {
   // ---------------------------------------------------------------- document
   rebuild(doc) {
     this.doc = doc;
+    const was = this.glides ? new Map([...this.glides].map((id) => [id, this.objects.get(id)?.group]).filter(([, g]) => g)) : null;
     for (const o of this.objects.values()) o.group.removeFromParent();
     this.objects.clear();
     const horns = [];
@@ -372,9 +374,61 @@ export class View {
     for (const pin of doc.pins) this.objects.set(pin.id, { kind: 'pin', ...this.makePin(pin) });
     for (const pul of doc.pulleys) this.objects.set(pul.id, { kind: 'pulley', ...this.makeWheel(pul, 'pulley') });
     for (const w of doc.winches) this.objects.set(w.id, { kind: 'winch', ...this.makeWheel(w, 'winch') });
+    // glue: a soft bead around the spot where two pieces were stuck together
+    for (const g of stuckPairs(doc)) {
+      const m = new THREE.Mesh(g.fill ? this.gooBox ||= new THREE.BoxGeometry(1, 1, 1) : this.gooGeo ||= new THREE.SphereGeometry(1, 20, 14), this.gooMat ||= new THREE.MeshStandardMaterial({ color: 0x63e06a, emissive: 0x1f8a35, emissiveIntensity: 0.55, roughness: 0.18, transparent: true, opacity: 0.82 }));
+      m.scale.set(5.6, 5.6, 5.6); m.scale.setComponent(g.k, 1.7);
+      if (g.fill) { const f = g.fill; g.p = f.min.map((v, k) => (v + f.max[k]) / 2); m.scale.set(...f.min.map((v, k) => f.max[k] - v + 0.2)); }
+      m.raycast = () => {}; m.userData.goo = true;
+      m.position.set(...g.p);
+      this.objects.get(g.a).group.attach(m);
+    }
+    // pieces that were on their way somewhere keep going from where they were
+    if (was) for (const [id, old] of was) {
+      const o = this.objects.get(id);
+      if (!o || o.kind !== 'part') continue;
+      o.to = { p: o.group.position.clone(), q: o.group.quaternion.clone() };
+      o.group.position.copy(old.position); o.group.quaternion.copy(old.quaternion);
+    }
     this.applySchema();
     if (this.hidden) this.setHidden(this.hidden);
     this.syncStrings(null);
+  }
+
+  // ---- small movements that make changes readable: pieces glide to their new place, new ones pop up
+  // Pieces in `ids` glide whenever the design is redrawn; null stops it (they are where they belong).
+  setGlide(ids) {
+    if (!ids) this.settle();
+    this.glides = ids;
+  }
+  settle() { for (const o of this.objects.values()) { if (o.to) { o.group.position.copy(o.to.p); o.group.quaternion.copy(o.to.q); o.to = null; } } }
+  // Just turned by `deg` about axis k through pivot: show them as they were, so they are seen turning.
+  glideTurn(ids, k, deg, pivot) {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3().setComponent(k, 1), (-deg * Math.PI) / 180), c = new THREE.Vector3(...pivot);
+    for (const id of ids) {
+      const o = this.objects.get(id);
+      if (o?.kind !== 'part') continue;
+      const to = o.to || { p: o.group.position.clone(), q: o.group.quaternion.clone() };
+      o.group.position.copy(to.p).sub(c).applyQuaternion(q).add(c);
+      o.group.quaternion.copy(to.q).premultiply(q);
+      o.to = to;
+    }
+  }
+  pop(id) { (this.pops ||= new Map()).set(id, 0); }
+  tickMotion(dt) {
+    let busy = false;
+    for (const o of this.objects.values()) {
+      if (!o.to) continue;
+      const a = 1 - Math.exp(-dt * 20);
+      o.group.position.lerp(o.to.p, a); o.group.quaternion.slerp(o.to.q, a);
+      if (o.group.position.distanceToSquared(o.to.p) < 0.002 && o.group.quaternion.angleTo(o.to.q) < 0.004) { o.group.position.copy(o.to.p); o.group.quaternion.copy(o.to.q); o.to = null; } else busy = true;
+    }
+    if (this.pops) for (const [id, t] of this.pops) {
+      const g = this.objects.get(id)?.group, u = Math.min(1, t + dt * 5.5);
+      g?.scale.setScalar(u >= 1 ? 1 : 1 - 0.32 * Math.exp(-5 * u) * Math.cos(9 * u));
+      if (u >= 1 || !g) this.pops.delete(id); else this.pops.set(id, u);
+    }
+    return busy;
   }
 
   // Hide pieces from view (and from the mouse) without touching the design.
@@ -717,7 +771,7 @@ export class View {
       return;
     }
     o.group.traverse((m) => {
-      if (m.isMesh && m.material?.emissive) { m.material.emissive.set(on ? color : 0x000000); m.material.emissiveIntensity = on ? 0.35 : 0; }
+      if (m.isMesh && m.material?.emissive && !m.userData.goo) { m.material.emissive.set(on ? color : 0x000000); m.material.emissiveIntensity = on ? 0.35 : 0; }
     });
   }
 

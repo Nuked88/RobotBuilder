@@ -48,6 +48,7 @@ export function cloneItems(doc, ids, xf) {
       if (k !== 'pins') out.push(c.id);
     }
   }
+  for (const [a, b] of [...(doc.glue || [])]) if (map.has(a) && (b === 'G' || map.has(b))) doc.glue.push([map.get(a), b === 'G' ? b : map.get(b)]);
   for (const s of set.strings) {
     const c = JSON.parse(JSON.stringify(s));
     c.id = doc.nextId++;
@@ -209,6 +210,20 @@ export function sceneTree(doc) {
   return { fixed, loose, strings };
 }
 
+// What a servo carries on its shaft: ids of everything that turns with it, or none if that is
+// also held by something else (the ground, the servo's own mount).
+export function carriedBy(doc, servo) {
+  const links = [...glueLinks(doc)];
+  for (const pin of doc.pins) { const m = pinMembers(doc, pin).map((q) => (q.kind === 'part' ? q.part.id : 'G')); for (let i = 1; i < m.length; i++) links.push([m[0], m[i]]); }
+  for (const s of doc.parts) if (isServo(s) && s !== servo) for (const m of shaftMembers(doc, s)) links.push([s.id, m.id]);
+  const ids = new Set(shaftMembers(doc, servo).map((p) => p.id));
+  for (let grown = ids.size > 0; grown;) {
+    grown = false;
+    for (const [a, b] of links) if (ids.has(a) !== ids.has(b)) { ids.add(a); ids.add(b); grown = true; }
+  }
+  return ids.has('G') || ids.has(servo.id) ? [] : [...ids];
+}
+
 // ---------------------------------------------------------------- rotation
 // Turn pieces about a world axis (k = 0 x, 1 y, 2 z) through `pivot` [x, y, z] by `deg` degrees.
 // Everything lives on three plane families, so quarter turns always work; any other angle works
@@ -293,6 +308,8 @@ export function carveCell(doc, b, cell) {
   const made = boxes.map(([l, h]) => ({ ...b, c: l.map((v, k) => c0[k] + v * P), s: h.map((v, k) => v - l[k] + 1) })).sort((p, q) => vol(q.s) - vol(p.s));
   made.forEach((p, i) => { if (i) { p.id = doc.nextId++; delete p.name; } if (b.mass > 0) p.mass = Math.round((b.mass * vol(p.s) / whole) * 100) / 100; });
   doc.parts.splice(at, 1, ...made);
+  // what was glued to it is glued to whichever piece it still touches
+  for (const [p, q] of [...(doc.glue || [])]) if (p === b.id || q === b.id) for (const m of made.slice(1)) doc.glue.push(p === b.id ? [m.id, q] : [p, m.id]);
   for (const st of doc.strings) for (const a of st.anchors) {
     if (a.t !== 'pt' || a.part !== b.id) continue;
     const w = a.p.map((v, k) => v + c0[k]);

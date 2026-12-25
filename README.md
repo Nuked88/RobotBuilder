@@ -16,15 +16,19 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
-| G, oppure Mano | Prende il pezzo che guardi: segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla, rotella o R lo girano. Con Shift prendi tutta la macchina |
+| G, oppure Mano | Prende il pezzo che guardi: segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla. Un servo si porta dietro quello che ha sull'albero. Con Shift prendi tutta la macchina |
+| R | Gira in orizzontale il pezzo che tieni o che guardi (Shift: al contrario) |
+| T | Lo ribalta in verticale, sempre rispetto a come lo stai guardando |
+| R tenuto + mouse | La vista si ferma e il mouse gira il pezzo: di lato gira, su e giù ribalta |
+| Rotella, frecce | Con un pezzo in mano: la rotella inclina una trave di 15° alla volta e ruota di lato gli altri pezzi, le frecce girano e ribaltano |
 | V | Prende in mano una copia del pezzo (con Shift, di tutta la macchina) |
 | F | Impostazioni del pezzo che guardi, di fianco alla scena: misure, colore, peso, modello, limiti dei perni, fili |
-| R, Z | Ruota, annulla |
+| Z | Annulla |
 | F mentre tiri un filo | Finisce il filo |
 | P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, un clic afferra un pezzo e un altro lo lascia, la rotella lo avvicina o allontana |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
 
-Si costruisce ovunque sul prato, senza pareti né basi forate. I blocchi si incollano a quello che toccano; travi e blocchi posati su una trave restano fissati da un perno, e per farli girare si clicca quel foro con il **Perno liscio**. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
+Si costruisce ovunque sul prato, senza pareti né basi forate. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
 

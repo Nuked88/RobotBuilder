@@ -12,7 +12,7 @@ import { withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, ro
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
-  guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, boxesOverlap, glueLinks,
+  guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, boxesOverlap, glueLinks, stuckPairs,
   shaftMembers, shiftItem, partLabel, docBounds,
 } from './model.js';
 
@@ -595,7 +595,7 @@ function ghostServo(cand) {
 function updateGhost(sx, sy) {
   clearGhost();
   ghostLabels = [];
-  if (S.mode === 'run') return;
+  if (S.mode === 'run' || S.carry) return;
   const tool = S.tool;
   if (tool === 'block') {
     if (S.blockDraft) { S.blockDraft.ok = ghostBlock(cellBox(S.blockDraft.a, S.blockDraft.b)); return; }
@@ -2567,6 +2567,15 @@ function renderInspector() {
       seg2.appendChild(b);
     }
   };
+  // glue put there by hand, where no hole lines up
+  const gluedTo = () => {
+    const l = stuckPairs(S.doc).filter((g) => g.a === o.id || g.b === o.id);
+    if (!l.length) return;
+    const names = l.map((g) => { const id = g.a === o.id ? g.b : g.a, p = S.doc.parts.find((q) => q.id === id); return p ? (p.name || partLabel(p)).toLowerCase() : 'terreno'; });
+    const b = add(`<div class="prop"><span></span><button ${editable ? '' : 'disabled'}>Stacca</button></div>`);
+    b.querySelector('span').textContent = 'Incollato a: ' + names.join(', ');
+    b.querySelector('button').onclick = () => { pushUndo(); S.doc.glue = S.doc.glue.filter(([x, y]) => x !== o.id && y !== o.id); commit(); };
+  };
   if (many) {
     const set = selectionSet(), bb = boundsOf(set);
     $('inspTitle').textContent = `${S.multi.length} pezzi selezionati`;
@@ -2590,6 +2599,7 @@ function renderInspector() {
     const gl = add(`<label class="prop"><span>Si incolla a ciò che tocca</span><input type="checkbox" ${o.glue !== false ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
     gl.querySelector('input').onchange = (e) => { pushUndo(); if (e.target.checked) delete o.glue; else o.glue = false; commit(); };
     add('<p class="empty">Ha un foro su ogni faccia: ci passano perni e alberi dei servo, e i fili ci si legano. Togli la colla se deve muoversi accanto ad altri blocchi.</p>');
+    gluedTo();
     groupActions();
     delBtn();
   } else if (f.coll === 'parts' && isServo(o)) {
@@ -2605,6 +2615,7 @@ function renderInspector() {
       const a = S.sim.pinAngle(o.id);
       if (a !== null) info('Angolo adesso', `${fmt(a, 1)}°`);
     }
+    gluedTo();
     groupActions();
     delBtn();
   } else if (f.coll === 'parts') {
@@ -2623,6 +2634,7 @@ function renderInspector() {
     add('<p class="empty">Piano su cui è stesa (gira attorno al primo foro):</p>');
     segProp(['y', 'z', 'x'].map((n) => [n, FAM_LABEL[n]]), fam(o), (n) => replane(o, n));
     swatches(BEAM_COLORS);
+    gluedTo();
     groupActions();
     delBtn();
   } else if (f.coll === 'pins') {
@@ -2863,7 +2875,7 @@ const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin,
 const world = createWorld({
   carry,
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, updateNodes,
-  finishString, removeObject, rotateSelected, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
+  finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
   newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
