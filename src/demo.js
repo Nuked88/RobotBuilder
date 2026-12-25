@@ -1,8 +1,9 @@
-// Examples. Both are a three-phalanx finger on the board, flexed by a winch.
-import { emptyDoc } from './model.js';
+// Examples. The first two are a three-phalanx finger on a stand, flexed by a winch.
+import { emptyDoc, wallToStand } from './model.js';
 
 function fingerBase() {
   const d = emptyDoc();
+  d.settings.noWall = false; // described as hanging from a wall: wallToStand builds the stand behind it
   const part = (x, z, angle, holes, layer, color) => { const p = { id: d.nextId++, type: 'beam', x, z, angle, holes, layer, color }; d.parts.push(p); return p; };
   const pin = (x, z, lo, hi, type, range) => { const p = { id: d.nextId++, x, z, lo, hi, type }; if (range) p.range = range; d.pins.push(p); return p; };
   const pulley = (x, z, layer, r = 6) => { const p = { id: d.nextId++, x, z, layer, r }; d.pulleys.push(p); return p; };
@@ -41,7 +42,7 @@ export function fingerDemo() {
   band('Estensore 1', hole(palm, 4), j0, hole(ph1, 2));
   band('Estensore 2', hole(ph1, 3), j1, hole(ph2, 2));
   band('Estensore 3', hole(ph2, 1), j2, hole(ph3, 2));
-  return d;
+  return wallToStand(d);
 }
 
 // v2: no springs. The drum winds the flexor and unwinds the extensor by the same amount (a belt),
@@ -72,10 +73,10 @@ export function fingerBeltDemo() {
   };
   cross('Accoppiamento 1-2', { p: palm, i: 3 }, j0, { p: ph1, i: 1, out: 3 }, j1, { p: ph2, i: 1 });
   cross('Accoppiamento 2-3', { p: ph1, i: 2 }, j1, { p: ph2, i: 1, out: 2 }, j2, { p: ph3, i: 1 });
-  return d;
+  return wallToStand(d);
 }
 
-// A small arm built in space: a plate of blocks on the baseplate, an MG996R standing on it that
+// A small arm built in space: a plate of blocks on the ground, an MG996R standing on it that
 // turns a turret, and an SG90 on the side of the turret that lifts a beam.
 export function armDemo() {
   const d = emptyDoc();

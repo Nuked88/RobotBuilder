@@ -6,7 +6,7 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
-  P, BEAM_W, HOLE_R, BOARD, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
+  P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
   fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, SERVO_GAP, wheelWorld,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -53,7 +53,7 @@ export class View {
     sun.shadow.bias = -0.0004;
     scene.add(sun);
 
-    this.buildBoard();
+    this.buildGround();
     this.world = new THREE.Group();
     scene.add(this.world);
     this.overlay = new THREE.Group();
@@ -75,8 +75,9 @@ export class View {
     this.controls.enabled = !on;
     Object.assign(this.persp, on ? { fov: 72, near: 0.6, far: 6000 } : { fov: 35, near: 1, far: 5000 });
     this.persp.updateProjectionMatrix();
-    this.scene.fog = on ? new THREE.Fog(0xc6def7, 620, 1500) : null;
-    this.shadowFloor.visible = !on;
+    this.scene.fog = on ? new THREE.Fog(0xc6def7, 760, 1800) : null;
+    this.groundMat.colorWrite = this.groundMat.depthWrite = !on;
+    this.gridLines.visible = !on;
     if (!on) { this.sun.position.set(-150, -260, 380); this.sun.target.position.set(0, 0, 0); this.sun.target.updateMatrixWorld(); }
     this.setTheme(this.dark);
   }
@@ -85,13 +86,13 @@ export class View {
     this.dark = dark;
     if (this.fp) dark = false; // it is always day in the world
     this.scene.background = new THREE.Color(dark ? 0x1b1e23 : 0xe9ecef);
-    if (this.boardMat) {
-      this.boardMat.color.set(dark ? 0x4a515b : 0xe4e7ec);
-      this.holeMat.color.set(dark ? 0x30353c : 0xb4bac3);
+    if (this.groundMat) {
+      this.groundMat.color.set(dark ? 0x3a4049 : 0xe4e7ec);
+      this.gridLines.material.color.set(dark ? 0x4d545f : 0xc3c9d2);
     }
   }
 
-  // Look at the board from the front, framing what has been built (or the middle of the board).
+  // Look from the front, framing what has been built.
   frontView(animate = true) { this.frame(new THREE.Vector3(0, -1, 0), animate); }
   // Three-quarter view from above: the natural one for building with blocks.
   isoView(animate = true) { this.frame(new THREE.Vector3(-0.6, -1, 0.72), animate); }
@@ -186,50 +187,25 @@ export class View {
     for (const l of this.stringLines.values()) { l.material.resolution.set(w, h); l.userData.xray.material.resolution.set(w, h); }
   }
 
-  buildBoard() {
-    const w = BOARD.x1 - BOARD.x0 + 2 * P, h = BOARD.z1 + P - FLOOR.z;
-    this.boardMat = new THREE.MeshStandardMaterial({ color: 0xe4e7ec, roughness: 0.85 });
-    const board = new THREE.Mesh(new THREE.BoxGeometry(w, BEAM_W, h), this.boardMat);
-    board.position.set((BOARD.x0 + BOARD.x1) / 2, 0, FLOOR.z + h / 2);
-    board.receiveShadow = true;
-    board.userData.surface = 'board';
-    this.scene.add(board);
-    this.holeMat = new THREE.MeshBasicMaterial({ color: 0xb4bac3 });
-    const disc = new THREE.CircleGeometry(HOLE_R * 0.6, 16);
-    disc.rotateX(Math.PI / 2);
-    const nx = Math.round((BOARD.x1 - BOARD.x0) / P) + 1, nz = Math.round((BOARD.z1 - BOARD.z0) / P) + 1;
-    const holes = new THREE.InstancedMesh(disc, this.holeMat, nx * nz);
-    const m = new THREE.Matrix4();
-    let k = 0;
-    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-      m.makeTranslation(BOARD.x0 + i * P, -BEAM_W / 2 - 0.05, BOARD.z0 + j * P);
-      holes.setMatrixAt(k++, m);
-    }
-    holes.raycast = () => {};
-    this.scene.add(holes);
-    // baseplate in front of the wall: the ground to build up from
-    const depth = BEAM_W / 2 - (FLOOR.y0 - P);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(FLOOR.x1 - FLOOR.x0 + 2 * P, depth, P), this.boardMat);
-    plate.position.set((FLOOR.x0 + FLOOR.x1) / 2, BEAM_W / 2 - depth / 2, FLOOR.z - P / 2);
-    plate.receiveShadow = true;
-    plate.userData.surface = 'floor';
-    this.scene.add(plate);
-    const ny = Math.round((FLOOR.y1 - FLOOR.y0) / P) + 1, nfx = Math.round((FLOOR.x1 - FLOOR.x0) / P) + 1;
-    const fholes = new THREE.InstancedMesh(new THREE.CircleGeometry(HOLE_R * 0.6, 16), this.holeMat, nfx * ny);
-    k = 0;
-    for (let i = 0; i < nfx; i++) for (let j = 0; j < ny; j++) {
-      m.makeTranslation(FLOOR.x0 + i * P, FLOOR.y0 + j * P, FLOOR.z + 0.05);
-      fholes.setMatrixAt(k++, m);
-    }
-    fholes.raycast = () => {};
-    this.scene.add(fholes);
-    this.surfaces = [board, plate];
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.ShadowMaterial({ opacity: 0.18 }));
-    floor.position.z = FLOOR.z - P;
-    floor.receiveShadow = true;
-    floor.raycast = () => {};
-    this.scene.add(floor);
-    this.shadowFloor = floor;
+  // The ground to build on: a plain plane with light lines every five holes. In the world it is
+  // only there to be aimed at, the grass is drawn by scenery.js.
+  buildGround() {
+    const w = FLOOR.x1 - FLOOR.x0 + P, d = FLOOR.y1 - FLOOR.y0 + P, cx = (FLOOR.x0 + FLOOR.x1) / 2, cy = (FLOOR.y0 + FLOOR.y1) / 2;
+    this.groundMat = new THREE.MeshStandardMaterial({ color: 0xe4e7ec, roughness: 0.95 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(w, d), this.groundMat);
+    ground.position.set(cx, cy, FLOOR.z);
+    ground.receiveShadow = true;
+    ground.userData.surface = 'floor';
+    const pts = [], step = 5 * P;
+    for (let x = FLOOR.x0 - P / 2; x <= FLOOR.x1 + P; x += step) pts.push(x, FLOOR.y0 - P / 2, 0, x, FLOOR.y1 + P / 2, 0);
+    for (let y = FLOOR.y0 - P / 2; y <= FLOOR.y1 + P; y += step) pts.push(FLOOR.x0 - P / 2, y, 0, FLOOR.x1 + P / 2, y, 0);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    this.gridLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc3c9d2 }));
+    this.gridLines.position.z = FLOOR.z + 0.15;
+    this.gridLines.raycast = () => {};
+    this.scene.add(ground, this.gridLines);
+    this.surfaces = [ground];
   }
 
   beamGeometry(n) {
@@ -816,7 +792,7 @@ export class View {
     return e.x * N[0] + e.y * N[1] + e.z * N[2] >= 0 ? 1 : -1;
   }
 
-  // First solid thing under the cursor (a piece, the wall or the baseplate), with the face normal.
+  // First solid thing under the cursor (a piece or the ground), with the face normal.
   pickSurface(sx, sy) {
     const rc = this.ray(sx, sy);
     const hits = rc.intersectObjects([this.world, ...this.surfaces], true).filter((h) => h.object.isMesh && h.face && (h.object.userData.id !== undefined || h.object.userData.surface) && shown(h.object));

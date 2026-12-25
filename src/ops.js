@@ -137,7 +137,7 @@ export function interferences(doc) {
   const solids = doc.parts.filter((p) => !isBeam(p)).map((p) => ({ p, box: solidBox(p) }));
   for (let i = 0; i < solids.length; i++) {
     const a = solids[i];
-    if (a.box.min[2] < FLOOR.z - 0.5) out.push({ level: 'warn', text: `${partLabel(a.p)} affonda nel pavimento.`, ids: [a.p.id] });
+    if (a.box.min[2] < FLOOR.z - 0.5) out.push({ level: 'warn', text: `${partLabel(a.p)} affonda nel terreno.`, ids: [a.p.id] });
     for (let j = i + 1; j < solids.length; j++) {
       if (boxesOverlap(a.box, solids[j].box, 0.8)) out.push({ level: 'warn', text: `${partLabel(a.p)} e ${partLabel(solids[j].p).toLowerCase()} occupano lo stesso spazio.`, ids: [a.p.id, solids[j].p.id] });
     }
@@ -156,7 +156,7 @@ export function interferences(doc) {
   return out.slice(0, 8);
 }
 
-// The scene as a tree: what hangs from what, starting from the fixed base (wall and baseplate).
+// The scene as a tree: what hangs from what, starting from the fixed base (the ground).
 // {fixed: [node], loose: [node], strings: [{id, via}]}, node = {id, kind, label, color, via, children}.
 export function sceneTree(doc) {
   const adj = new Map();

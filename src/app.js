@@ -10,7 +10,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
-  STRING_LABEL, BOARD, FLOOR, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
+  STRING_LABEL, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, boxesOverlap, glueLinks,
   shaftMembers, shiftItem, partLabel, docBounds,
 } from './model.js';
@@ -67,12 +67,12 @@ let store = null;
 const HINTS = {
   select: '<b>Clicca</b> un pezzo, <b>Shift+clic</b> ne aggiunge, <b>Shift+trascina</b> nel vuoto fa un riquadro, <b>doppio clic</b> prende il gruppo. <b>Frecce</b> spostano, <b>Q</b> passa da Sposta a Ruota (anelli da tirare), oppure <b>Shift+tasto destro</b> trascinato accanto a una freccia, <b>piastrine</b> allungano: mentre tiri puoi scrivere il numero. <b>R</b> ruota, <b>H</b> nasconde, <b>Ctrl+C/V</b> copia.',
   measure: 'Clicca due punti per misurare la distanza: si aggancia ai fori. <b>Esc</b> toglie la misura.',
-  block: '<b>Clicca una faccia</b> (pavimento, muro o un altro pezzo) per appoggiarci un blocco. <b>Trascina</b> per farne uno lungo o una piastra. <b>Clic destro</b> lo toglie. I blocchi che si toccano restano incollati.',
+  block: '<b>Clicca una faccia</b> (il terreno o un altro pezzo) per appoggiarci un blocco. <b>Trascina</b> per farne uno lungo o una piastra. <b>Clic destro</b> lo toglie. I blocchi che si toccano restano incollati.',
   block1: 'Rilascia per posare il blocco, oppure <b>scrivi la lunghezza in fori</b> e premi <b>Invio</b>. <b>Esc</b> annulla.',
-  beam0: 'Clicca un <b>foro</b> dove inizia la trave: del muro, del pavimento, di una trave o di un blocco. La trave si stende sul piano della faccia che clicchi.',
+  beam0: 'Clicca un <b>foro</b> dove inizia la trave: di una trave o di un blocco, oppure un punto del terreno. La trave si stende sul piano della faccia che clicchi.',
   beam1: 'Muovi il mouse e clicca dove finisce, oppure <b>scrivi i fori</b>, <b>Tab</b> per l\'angolo e <b>Invio</b>. Ogni nuova trave nasce <b>imperniata</b> al foro di partenza. <b>Esc</b> per finire.',
   join0: '<b>Unisci</b>: clicca il foro della trave che vuoi spostare.',
-  join1: 'Ora clicca il foro di destinazione (muro, pavimento, un altro pezzo, l\'albero di un servo): la trave ci va da sola e viene imperniata. <b>Esc</b> annulla.',
+  join1: 'Ora clicca il foro di destinazione (il terreno, un altro pezzo, l\'albero di un servo): la trave ci va da sola e viene imperniata. <b>Esc</b> annulla.',
   pin: 'Clicca un foro per metterci un perno: unisce il pezzo con quello che c\'è dietro. Clicca un perno esistente per <b>cambiarne il tipo</b>.',
   servo: 'Clicca un foro per montarci il <b>servo</b>: l\'albero esce verso di te. <b>R</b> gira il corpo. Poi appoggia una trave o un blocco sull\'albero: è quello che il servo fa girare.',
   pulley: 'Clicca un foro per montarci una <b>puleggia</b>: il filo ci gira attorno e cambia direzione.',
@@ -187,16 +187,16 @@ async function loadProject(p) {
   $('saveState').textContent = store?.remote ? 'Salvato sul server' : 'Salvato in questo browser';
 }
 
-// Flat designs on the wall open from the front, anything built in space from three quarters.
-const isFlat = (doc) => doc.parts.every((p) => isBeam(p) && fam(p) === 'y');
+// Flat upright designs open from the front, anything built in space from three quarters.
+const isFlat = (doc) => doc.parts.some(isBeam) && doc.parts.every((p) => (isBeam(p) && fam(p) === 'y') || (isBlock(p) && p.s[1] === 1));
 function resetView(animate) {
   if (S.doc.parts.length && isFlat(S.doc)) view.frontView(animate); else view.isoView(animate);
 }
 
 function migrate(doc) {
   const d = { ...emptyDoc(), ...JSON.parse(JSON.stringify(doc)) };
-  d.settings = { gravity: true, ...(d.settings || {}) };
-  return d;
+  d.settings = { gravity: true, ...(doc.settings || {}) };
+  return wallToStand(d);
 }
 
 function newProject(doc = emptyDoc(), name = 'Progetto senza nome') {
@@ -360,8 +360,8 @@ function facePoint(n, x, z, layer, sgn, extra = 0) {
   return { x: w.x + N[0] * k, y: w.y + N[1] * k, z: w.z + N[2] * k };
 }
 
-// Finds the "socket" under the cursor: a hole of a beam, a cell face of a block, a hole of the wall
-// or of the baseplate, and (for strings) wheels and eyelets. A socket says which family it belongs
+// Finds the "socket" under the cursor: a hole of a beam, a cell face of a block, a point of the
+// ground, and (for strings) wheels and eyelets. A socket says which family it belongs
 // to (n), where it is in that family (x, z, layer) and which side you are looking at it from (sgn):
 // new pieces go on layer + sgn. Only what is actually visible counts, like pointing at it.
 function hoverTarget(sx, sy, opts = {}) {
@@ -443,10 +443,6 @@ function hoverTarget(sx, sy, opts = {}) {
   if (!surf.point) return null;
 
   const pt = surf.point, nr = surf.normal;
-  if (surf.surface === 'board') {
-    if (nr.y > -0.5 || !famOk('y')) return null;
-    return { t: 'board', n: 'y', x: clamp(snapP(pt.x), BOARD.x0, BOARD.x1), z: clamp(snapP(pt.z), BOARD.z0, BOARD.z1), layer: 0, sgn: 1, d: 0 };
-  }
   if (surf.surface === 'floor') {
     if (nr.z < 0.5 || !famOk('z')) return null;
     return { t: 'floor', n: 'z', x: clamp(snapP(pt.x), FLOOR.x0, FLOOR.x1), z: clamp(snapP(pt.y), FLOOR.y0, FLOOR.y1), layer: 0, sgn: 1, d: 0 };
@@ -536,6 +532,12 @@ function blocked(part, exceptId = null) {
 // The cell a new block would take when you point at a face.
 function blockCellAt(sx, sy) {
   const s = view.pickSurface(sx, sy);
+  // aiming into a hole of a beam means the face around it, not the inside of the hole or what is behind
+  const h = hoverTarget(sx, sy, { shafts: false });
+  if (h?.t === 'hole' && h.i >= 0) {
+    const fp = view.famPoint(sx, sy, h.n, h.layer + h.sgn * 0.45), w = toWorld(h.n, h.x, h.z, h.layer + h.sgn), c = [w.x, w.y, w.z], g = c.map(snapP);
+    if (fp && Math.hypot(fp.x - h.x, fp.z - h.z) < 2.8 && g.every((v, k) => Math.abs(v - c[k]) < EPS) && g[2] >= P) return { c: g, normal: NVEC[h.n].map((v) => v * h.sgn), onto: h.part.id };
+  }
   if (!s.point) return null;
   const a = [Math.abs(s.normal.x), Math.abs(s.normal.y), Math.abs(s.normal.z)];
   const k = a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2;
@@ -543,7 +545,7 @@ function blockCellAt(sx, sy) {
   normal[k] = Math.sign([s.normal.x, s.normal.y, s.normal.z][k]) || 1;
   const p = [s.point.x, s.point.y, s.point.z].map((v, j) => snapP(v + normal[j] * P / 2));
   p[2] = Math.max(P, p[2]);
-  return { c: p, normal };
+  return { c: p, normal, onto: s.id ?? null };
 }
 function ghostBlock(box) {
   const bad = blocked({ type: 'block', ...box });
@@ -635,7 +637,7 @@ function updateGhost(sx, sy) {
       } else {
         const ex = pinAt(S.doc, h.n, h.x, h.z, h.layer);
         const p = facePoint(h.n, h.x, h.z, h.layer, h.sgn, 5);
-        if (ex) ghostLabels.push({ text: `${PIN_LABEL[ex.type]} → ${PIN_LABEL[nextPinType(ex.type)]}`, pos: [p.x, p.y, p.z], cls: 'ghost' });
+        if (ex) ghostLabels.push({ text: `${PIN_LABEL[ex.type]} → ${PIN_LABEL[S.world ? S.pinType : nextPinType(ex.type)]}`, pos: [p.x, p.y, p.z], cls: 'ghost' });
       }
     }
   } else if (tool === 'servo') {
@@ -735,7 +737,9 @@ function beamEndRaw(sx, sy) {
   }
   const dx = wp.x - st.x, dz = wp.z - st.z;
   const k = Math.max(1, Math.min(24, Math.round(Math.hypot(dx, dz) / P)));
-  const angle = Math.round((Math.atan2(dz, dx) * 180) / Math.PI / 15) * 15;
+  // in the world beams go straight or at 45° unless you hold Shift, so they do not end up askew
+  const step = S.world && !S.world.keys.has('ShiftLeft') && !S.world.keys.has('ShiftRight') ? 45 : 15;
+  const angle = Math.round((Math.atan2(dz, dx) * 180) / Math.PI / step) * step;
   return { x: st.x + k * P * Math.cos(rad(angle)), z: st.z + k * P * Math.sin(rad(angle)), n: k, angle, snapped: null };
 }
 
@@ -744,7 +748,6 @@ function targetToAnchor(h) {
   if (h.t === 'hole' && h.i >= 0) return { t: 'hole', part: h.part.id, i: h.i };
   if (h.t === 'hole') return { t: 'pt', part: h.part.id, p: worldToLocal(h.part, facePoint(h.n, h.x, h.z, h.layer, h.sgn, P / 2 - BEAM_W / 2)).map((v) => +v.toFixed(3)) };
   if (h.t === 'guide') return { t: 'guide', part: h.part.id, i: h.i, side: h.side };
-  if (h.t === 'board') return { t: 'board', x: h.x, z: h.z };
   if (h.t === 'floor') return { t: 'world', p: [h.x, h.z, FLOOR.z] };
   if (h.t === 'pulley') return { t: 'pulley', id: h.id, sx: h.sx, sz: h.sz };
   if (h.t === 'winch') return { t: 'winch', id: h.id };
@@ -767,8 +770,7 @@ function clickBeam() {
   if (!S.draw) {
     const h = S.hover;
     if (!h) return;
-    let layer = h.layer + h.sgn;
-    if (S.layerMode !== 'auto' && h.n === 'y') layer = +S.layerMode;
+    const layer = h.layer + h.sgn;
     S.draw = { n: h.n, start: { x: h.x, z: h.z, base: h.layer, shaft: h.t === 'shaft' }, layer, sgn: h.sgn };
     updateHint();
     return;
@@ -779,13 +781,14 @@ function clickBeam() {
   const { start: st, n, layer, sgn } = S.draw;
   const part = famTag({ id: S.doc.nextId++, type: 'beam', x: st.x, z: st.z, angle: +end.angle.toFixed(4), holes: end.n + 1, layer, color: layerColor(layer) }, n);
   S.doc.parts.push(part);
+  // in the world what you place stays put, until you swap the pin for one that turns
   // pin at the start: joins the new beam to whatever it was started from (a servo shaft needs none)
-  if (!st.shaft && layer !== st.base) ensurePin(n, st.x, st.z, Math.min(st.base, layer), Math.max(st.base, layer), 'hinge');
+  if (!st.shaft && layer !== st.base) ensurePin(n, st.x, st.z, Math.min(st.base, layer), Math.max(st.base, layer), S.world ? 'weld' : 'hinge');
   // pin at the end if it landed on another piece's hole
-  if (end.snapped && end.snapped.layer !== layer) ensurePin(n, end.x, end.z, Math.min(end.snapped.layer, layer), Math.max(end.snapped.layer, layer), 'hinge');
+  if (end.snapped && end.snapped.layer !== layer) ensurePin(n, end.x, end.z, Math.min(end.snapped.layer, layer), Math.max(end.snapped.layer, layer), S.world ? 'weld' : 'hinge');
   commit();
   // keep drawing: the next beam starts from this one's end, one layer forward
-  S.draw = { n, start: { x: end.x, z: end.z, base: layer }, layer: S.layerMode === 'auto' ? layer + sgn : layer, sgn };
+  S.draw = { n, start: { x: end.x, z: end.z, base: layer }, layer: layer + sgn, sgn };
   if (end.snapped) S.draw = null; // closed a loop: stop chaining
   typedReset();
   updateHint();
@@ -794,14 +797,15 @@ function clickBeam() {
 function clickPin() {
   const h = S.hover;
   if (!h) return;
+  if (S.world && pinAt(S.doc, h.n, h.x, h.z, h.layer)?.type === S.pinType) { toast(`Qui c'è già un ${PIN_LABEL[S.pinType].toLowerCase()}.`); return; }
   pushUndo();
   const ex = pinAt(S.doc, h.n, h.x, h.z, h.layer);
   if (ex) {
-    ex.type = nextPinType(ex.type);
+    ex.type = S.world ? S.pinType : nextPinType(ex.type);
     toast(PIN_LABEL[ex.type]);
   } else {
     let a = h.layer, b = h.layer + h.sgn; // nothing behind: the pin sticks out, ready for the next piece
-    if (h.t !== 'board' && h.t !== 'floor') {
+    if (h.t !== 'floor') {
       const behind = layerBehind(S.doc, h.n, h.x, h.z, h.layer, h.sgn, h.part);
       if (behind !== null) b = behind;
     }
@@ -909,7 +913,6 @@ function sameAnchor(a, b) {
   if (!a || !b || a.t !== b.t) return false;
   if (a.t === 'hole') return a.part === b.part && a.i === b.i;
   if (a.t === 'guide') return a.part === b.part && a.i === b.i && a.side === b.side;
-  if (a.t === 'board') return a.x === b.x && a.z === b.z;
   if (a.t === 'pt') return a.part === b.part && a.p.every((v, k) => Math.abs(v - b.p[k]) < 0.5);
   if (a.t === 'world') return a.p.every((v, k) => Math.abs(v - b.p[k]) < 0.5);
   return a.id === b.id;
@@ -1003,7 +1006,6 @@ function renderSubtools() {
   if (S.tool === 'select') seg('Mano', [['move', 'Sposta', 'frecce e piastrine'], ['rotate', 'Ruota', 'anelli · tasto Q']], S.hand, (v) => { S.hand = v; updateGizmo(); updateHint(); });
   else if (S.tool === 'pin') seg('Tipo', [['hinge', 'Liscio · ruota'], ['weld', 'A croce · bloccato'], ['servo', 'Motore generico']], S.pinType, (v) => (S.pinType = v));
   else if (S.tool === 'string') seg('Tipo', [['string', 'Filo · non si allunga'], ['elastic', 'Elastico · richiama']], S.stringKind, (v) => { S.stringKind = v; if (S.stringDraft) S.stringDraft.kind = v; });
-  else if (S.tool === 'beam') seg('Strato sul muro', [['auto', 'Automatico'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], S.layerMode, (v) => (S.layerMode = v));
   else if (S.tool === 'servo') seg('Modello', Object.values(SERVO_MODELS).map((m) => [m.name, m.name, `${fmt(m.kgcm, 1)} kg·cm · ${fmt(m.mass * 1000, 0)} g`]), S.servoModel, (v) => (S.servoModel = v));
   else if (S.tool === 'pulley') seg('Misura', PULLEY_SIZES.map(([r, t]) => [r, t + ' mm']), S.pulleyR, (v) => (S.pulleyR = v));
   else if (S.tool === 'block') {
@@ -1075,7 +1077,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
 // ---- moving pieces in the editor: grab one and drop it on the lattice. A beam slides in its own
 // plane, a block or a servo along the face you grab it by. Pins used only by what is being moved
-// come along (so a beam pinned to the board stays pinned at its new place); pins shared with other
+// come along (so a beam pinned to a panel stays pinned at its new place); pins shared with other
 // parts stay, so the piece comes off them. Holes dropped onto an existing pin join it.
 function moveSet(partId, group) {
   const doc = S.doc;
@@ -1633,8 +1635,8 @@ function rotPivot(items) {
 }
 function fitsWorld() {
   for (const p of S.doc.parts) {
-    if (isBeam(p)) { for (const i of [0, p.holes - 1]) { const h = holeWorld(p, i); if (h.z < FLOOR.z - 0.5 || h.y > 0.5) return false; } }
-    else { const b = solidBox(p); if (b.min[2] < FLOOR.z - 0.5 || b.max[1] > 0.5) return false; }
+    if (isBeam(p)) { for (const i of [0, p.holes - 1]) { const h = holeWorld(p, i); if (h.z < FLOOR.z - 0.5) return false; } }
+    else if (solidBox(p).min[2] < FLOOR.z - 0.5) return false;
   }
   return true;
 }
@@ -1657,17 +1659,17 @@ function startRotate(g, sx, sy, byDrag = false) {
   S.rot = r;
   ringGizMat.forEach((m, a) => { m.opacity = a === r.axis ? 1 : 0.25; });
 }
-// After a turn, lift the pieces out of the floor and pull them off the wall if they ended inside.
+// After a turn, lift the pieces out of the ground if they ended inside.
 function pushOut(items) {
-  let minZ = Infinity, maxY = -Infinity;
+  let minZ = Infinity;
   for (const p of items) {
     if (!S.doc.parts.includes(p)) continue;
-    if (isBeam(p)) for (const i of [0, p.holes - 1]) { const h = holeWorld(p, i); minZ = Math.min(minZ, h.z); maxY = Math.max(maxY, h.y); }
-    else { const b = solidBox(p); minZ = Math.min(minZ, b.min[2]); maxY = Math.max(maxY, b.max[1]); }
+    if (isBeam(p)) for (const i of [0, p.holes - 1]) minZ = Math.min(minZ, holeWorld(p, i).z);
+    else minZ = Math.min(minZ, solidBox(p).min[2]);
   }
-  const dz = minZ < FLOOR.z - 0.5 ? Math.ceil((FLOOR.z - minZ - 0.5) / P) * P : 0, dy = maxY > 0.5 ? Math.ceil((maxY - 0.5) / P) * P : 0;
-  if (dz || dy) for (const o of items) shiftItem(o, [0, -dy, dz]);
-  return dz || dy;
+  const dz = minZ < FLOOR.z - 0.5 ? Math.ceil((FLOOR.z - minZ - 0.5) / P) * P : 0;
+  if (dz) for (const o of items) shiftItem(o, [0, 0, dz]);
+  return dz;
 }
 function updateRotate(sx, sy) {
   const r = S.rot;
@@ -1689,7 +1691,7 @@ function updateRotate(sx, sy) {
     const items = r.ids.map((id) => findById(S.doc, id)?.obj).filter(Boolean);
     const ok = rotateItems(S.doc, items, r.axis, deg, r.pivot);
     if (ok) pushed = pushOut(items);
-    if (!ok || !fitsWorld()) { S.doc = JSON.parse(r.snap); r.bad = ok ? 'Così finirebbe dentro il muro o il pavimento' : 'Su questo asse gira solo a quarti di giro: raddrizzalo prima'; }
+    if (!ok || !fitsWorld()) { S.doc = JSON.parse(r.snap); r.bad = ok ? 'Così finirebbe sotto terra' : 'Su questo asse gira solo a quarti di giro: raddrizzalo prima'; }
     else if (!r.undone) { S.undo.push(r.snap); if (S.undo.length > 150) S.undo.shift(); S.redo = []; r.undone = true; }
   }
   r.pushed = pushed;
@@ -1698,7 +1700,7 @@ function updateRotate(sx, sy) {
   applyHidden();
   for (const id of selIds()) view.setHighlight(id, true, 0x3a6fd8);
   updateGizmo();
-  ghostLabels = [{ text: r.bad ? r.bad : `${deg}°${r.pushed ? ' · spostato fuori da muro o pavimento' : ''}`, pos: [r.pivot[0], r.pivot[1], r.pivot[2] + 10], cls: r.bad ? 'warn' : 'ghost' }];
+  ghostLabels = [{ text: r.bad ? r.bad : `${deg}°${r.pushed ? ' · alzato da terra' : ''}`, pos: [r.pivot[0], r.pivot[1], r.pivot[2] + 10], cls: r.bad ? 'warn' : 'ghost' }];
   schedulePreview();
 }
 function endRotate() {
@@ -1847,7 +1849,7 @@ function anchorLabel(a) {
   if (a.t === 'guide') return `Occhiello · ${part ? partLabel(part).toLowerCase() : ''}, foro ${a.i + 1}`;
   if (a.t === 'hole') return `Foro ${a.i + 1} · ${part ? partLabel(part).toLowerCase() : ''}`;
   if (a.t === 'pt') return part ? partLabel(part) : 'Pezzo';
-  return a.t === 'board' ? 'Foro del muro' : 'Foro del pavimento';
+  return 'Punto del terreno';
 }
 function pathProblem(list) {
   if (list.length < 2) return 'Un filo ha bisogno di almeno due punti.';
@@ -1999,18 +2001,18 @@ document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setT
 const PREFABS = [
   { name: 'Servo con leva', sub: 'Base, un MG996R e una trave sul suo albero', make: () => tourDoc(4) },
   { name: 'Braccio a due servo', sub: 'Torretta che gira e braccio che si alza', make: armDemo },
-  { name: 'Dito con elastici', sub: 'Tre falangi sul muro: un verricello chiude, gli elastici riaprono', make: fingerDemo },
+  { name: 'Dito con elastici', sub: 'Tre falangi su un sostegno: un verricello chiude, gli elastici riaprono', make: fingerDemo },
   { name: 'Dito a cinghia', sub: 'Tre falangi accoppiate, un filo chiude e uno riapre', make: fingerBeltDemo },
 ];
 function insertPrefab(pf) {
   if (S.mode === 'run') stopSim();
   const sub = migrate(JSON.parse(JSON.stringify(pf.make())));
   const cur = docBounds(S.doc), sb = docBounds(sub);
-  // to the right of the model if there is room on the wall and the baseplate, else to the left
+  // to the right of the model if there is room on the ground, else to the left
   let dx = 0, fits = true;
   if (cur && sb) {
     const right = Math.ceil((cur.max[0] - sb.min[0] + P) / P) * P, left = Math.floor((cur.min[0] - sb.max[0] - P) / P) * P;
-    const ok = (d) => sb.min[0] + d >= BOARD.x0 - P && sb.max[0] + d <= BOARD.x1 + P;
+    const ok = (d) => sb.min[0] + d >= FLOOR.x0 - P && sb.max[0] + d <= FLOOR.x1 + P;
     fits = ok(right) || ok(left);
     dx = ok(right) ? right : ok(left) ? left : 0;
   }
@@ -2073,8 +2075,8 @@ function renderTree() {
   };
   const head = (text, cls, count) => { const h = document.createElement('div'); h.className = 'thead2 ' + (cls || ''); h.innerHTML = `<span></span><small>${count}</small>`; h.firstChild.textContent = text; el.appendChild(h); };
   const size = (list) => list.reduce((a, n) => a + 1 + size(n.children || []), 0);
-  head('Base fissa: muro e pavimento', '', size(t.fixed));
-  if (!t.fixed.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Niente è ancora fissato alla base.'; el.appendChild(p); }
+  head('Fissati al terreno', '', size(t.fixed));
+  if (!t.fixed.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Niente è ancora fissato al terreno.'; el.appendChild(p); }
   t.fixed.forEach((n) => row(n, 1));
   if (t.loose.length) { head('Non fissati: cadranno', 'warn', size(t.loose)); t.loose.forEach((n) => row(n, 1)); }
   if (t.strings.length) {
@@ -2108,7 +2110,7 @@ const TOUR = [
   { t: 'Guardati intorno',
     h: 'Tieni premuto il <b>tasto destro</b> e muovi il mouse per girare la vista, la <b>rotella</b> avvicina, il <b>tasto centrale</b> sposta. Il cubo in alto a destra e i due pulsanti sotto riportano la vista dritta.<br>Costruiremo un piccolo braccio che gira. Premi <b>Avanti</b>.' },
   { t: '1. Posa un blocco',
-    h: 'Con l\'attrezzo <b>Blocco</b> (tasto <kbd>C</kbd>) <b>clicca sul pavimento</b> e, senza lasciare, <b>trascina</b> per farne una piastra. I blocchi si incollano da soli a ciò che toccano.',
+    h: 'Con l\'attrezzo <b>Blocco</b> (tasto <kbd>C</kbd>) <b>clicca sul terreno</b> e, senza lasciare, <b>trascina</b> per farne una piastra. I blocchi si incollano da soli a ciò che toccano.',
     enter: () => setTool('block'), done: () => S.doc.parts.some(isBlock), auto: () => tourSet(1) },
   { t: '2. Dagli la misura giusta',
     h: 'Passa alla <b>Mano</b> (<kbd>V</kbd>) e clicca il blocco. Tira una delle <b>piastrine bianche</b> sulle facce per allargarlo, oppure mentre tiri <b>scrivi un numero</b> e premi Invio. Le <b>frecce colorate</b> invece lo spostano.',
@@ -2480,7 +2482,7 @@ function updateLiveReadouts() {
   }
 }
 
-const FAM_LABEL = { y: 'Contro il muro', z: 'In piano (fori in su)', x: 'Di taglio (fori di lato)' };
+const FAM_LABEL = { y: 'In piedi (fori davanti)', z: 'In piano (fori in su)', x: 'Di taglio (fori di lato)' };
 
 function renderInspector() {
   const el = $('inspector');
@@ -2657,7 +2659,7 @@ function renderInspector() {
     const fb = add(`<button ${editable ? '' : 'disabled'}>Capovolgi: monta dal lato opposto</button>`);
     fb.onclick = () => { pushUndo(); flipWheel(o); commit(); };
     const mnt = mountOf(S.doc, o);
-    add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sulla base fissa.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
+    add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sul terreno.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
     delBtn();
   } else if (f.coll === 'winches') {
     $('inspTitle').textContent = 'Verricello';
@@ -2677,7 +2679,7 @@ function renderInspector() {
     const fb = add(`<button ${editable ? '' : 'disabled'}>Capovolgi: monta dal lato opposto</button>`);
     fb.onclick = () => { pushUndo(); flipWheel(o); commit(); };
     const mnt = mountOf(S.doc, o);
-    add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sulla base fissa.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
+    add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sul terreno.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
     delBtn();
   } else if (f.coll === 'strings') {
     $('inspTitle').textContent = STRING_LABEL[o.kind];
@@ -2700,7 +2702,7 @@ function renderInspector() {
     if (sim) info('Lunghezza', `${fmt(sim.tendonLength(o.id) * 1000, 1)} mm`);
     if (S.mode === 'run' && S.sim) info('Tensione', `${fmt(S.sim.tension(o.id), 2)} N`);
     const count = (...t) => o.anchors.filter((a) => t.includes(a.t)).length;
-    const parts = [[count('guide'), 'occhiell', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'board', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
+    const parts = [[count('guide'), 'occhiell', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
     add('<h3 class="sub">Percorso</h3>');
     const ol = add('<ol class="path"></ol>');
     o.anchors.forEach((a, i) => {
@@ -2855,7 +2857,7 @@ applyTheme();
 // ------------------------------------------------------------------ the world: building from the inside
 const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a cinghia'], [armDemo, 'Braccio con due servo']];
 const world = createWorld({
-  S, view, $, toast, hoverTarget, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, startMove, updateMove, endMove, updateNodes,
+  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, dragBlock, placeBlock, startMove, updateMove, endMove, updateNodes,
   finishString, removeObject, rotateSelected, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
   newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },

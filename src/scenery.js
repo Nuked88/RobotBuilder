@@ -1,12 +1,12 @@
 // The landscape around the workshop in world mode: a sky, blocky hills, trees, drifting clouds.
-// It is only scenery to walk on: machines are built on the baseplate and the wall.
+// Machines are built on the wide flat meadow in the middle; the hills are only there to walk on.
 import * as THREE from 'three';
-import { FLOOR, BOARD, P } from './model.js';
+import { FLOOR, P } from './model.js';
 
 const T = 16; // side of a terrain block (mm): two holes
-const X0 = -1048, Y0 = -1288, // so that columns line up with the edges of the baseplate
-  NX = 130, NY = 130;
-export const PLATE = { x0: FLOOR.x0 - P, x1: FLOOR.x1 + P, y0: FLOOR.y0 - P, y1: 4 };
+const X0 = -1284, Y0 = -1444, // so that a building block covers exactly a quarter of a grass block
+  NX = 160, NY = 160;
+const FLAT = { x0: FLOOR.x0 - P, x1: FLOOR.x1 + P, y0: FLOOR.y0 - P, y1: FLOOR.y1 + P };
 
 const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
 function noise(x, y) {
@@ -15,19 +15,18 @@ function noise(x, y) {
   return a + (b - a) * s(u) + (c - a) * s(v) + (a - b - c + d) * s(u) * s(v);
 }
 const cx = (i) => X0 + (i + 0.5) * T, cy = (j) => Y0 + (j + 0.5) * T;
-const onPlate = (x, y, m = 0) => x > PLATE.x0 - m && x < PLATE.x1 + m && y > PLATE.y0 - m && y < PLATE.y1 + m;
-// Height of a column in blocks above the baseplate: flat near it, hills further away.
+const onFlat = (x, y, m = 0) => x > FLAT.x0 - m && x < FLAT.x1 + m && y > FLAT.y0 - m && y < FLAT.y1 + m;
+// Height of a column in blocks above the meadow: hills further away.
 function steps(i, j) {
   if (i < 0 || j < 0 || i >= NX || j >= NY) return 0;
   const x = cx(i), y = cy(j);
-  const out = Math.hypot(Math.max(PLATE.x0 - x, x - PLATE.x1, 0), Math.max(PLATE.y0 - y, y - PLATE.y1, 0));
-  const k = Math.min(1, Math.max(0, (out - 70) / 330));
+  const out = Math.hypot(Math.max(FLAT.x0 - x, x - FLAT.x1, 0), Math.max(FLAT.y0 - y, y - FLAT.y1, 0));
+  const k = Math.min(1, Math.max(0, (out - 40) / 300));
   return Math.floor(k * (noise(x / 210 + 40, y / 210 + 7) * 13 + noise(x / 70, y / 70) * 3));
 }
 const H = new Int16Array(NX * NY);
 for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) H[j * NX + i] = steps(i, j);
 export function groundAt(x, y) {
-  if (onPlate(x, y)) return FLOOR.z;
   const i = Math.floor((x - X0) / T), j = Math.floor((y - Y0) / T);
   return FLOOR.z + (i < 0 || j < 0 || i >= NX || j >= NY ? 0 : H[j * NX + i] * T);
 }
@@ -68,10 +67,7 @@ export function buildScenery() {
   const at = (i, j) => (i < 0 || j < 0 || i >= NX || j >= NY ? -3 : H[j * NX + i]);
   for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
     const h = at(i, j), x = X0 + i * T, y = Y0 + j * T, z = FLOOR.z + h * T;
-    if (x >= PLATE.x0 && x + T <= PLATE.x1 && y >= PLATE.y0 && y + T <= PLATE.y1) continue; // the baseplate is here
-    // a column that runs partly under the plate sits a hair lower, so the two never flicker
-    const zz = x < PLATE.x1 && x + T > PLATE.x0 && y < PLATE.y1 && y + T > PLATE.y0 ? z - 0.3 : z;
-    quad(top, [x, y, zz], [x + T, y, zz], [x + T, y + T, zz], [x, y + T, zz], [0, 0, 1], 0.93 + 0.1 * hash(i, j));
+    quad(top, [x, y, z], [x + T, y, z], [x + T, y + T, z], [x, y + T, z], [0, 0, 1], 0.93 + 0.1 * hash(i, j));
     for (const [di, dj, a, b, n] of [[1, 0, [x + T, y], [x + T, y + T], [1, 0, 0]], [-1, 0, [x, y + T], [x, y], [-1, 0, 0]], [0, 1, [x + T, y + T], [x, y + T], [0, 1, 0]], [0, -1, [x, y], [x + T, y], [0, -1, 0]]]) {
       for (let q = h; q > at(i + di, j + dj); q--) {
         const z1 = FLOOR.z + q * T, z0 = z1 - T;
@@ -99,7 +95,7 @@ export function buildScenery() {
   for (let j = 4; j < NY - 4; j += 5) for (let i = 4; i < NX - 4; i += 5) {
     if (hash(i * 1.7, j * 2.3) < 0.8) continue;
     const x = cx(i), y = cy(j);
-    if (onPlate(x, y, 90)) continue;
+    if (onFlat(x, y, 24)) continue;
     const z = FLOOR.z + H[j * NX + i] * T, h = 3 + Math.floor(hash(j, i) * 3);
     for (let k = 0; k < h; k++) logs.push([x, y, z + (k + 0.5) * T]);
     treeBoxes.push({ min: [x - T / 2, y - T / 2, z], max: [x + T / 2, y + T / 2, z + h * T] });
@@ -143,6 +139,3 @@ export function buildScenery() {
   root.traverse((m) => { m.raycast = () => {}; });
   return { root, tick(now, eye) { dome.position.copy(eye); sun.position.set(eye.x - 1050, eye.y - 1820, eye.z + 1900); clouds.position.x = ((now / 1000) * 7) % 400 - 200; } };
 }
-
-// Solid things of the landscape near a point, as boxes.
-export const WALL = { min: [BOARD.x0 - P, -4, FLOOR.z - P], max: [BOARD.x1 + P, 4, BOARD.z1 + P] };

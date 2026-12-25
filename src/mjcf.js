@@ -46,7 +46,6 @@ export function buildMJCF(doc, opts = {}) {
   const partById = new Map(doc.parts.map((p) => [p.id, p]));
   const poses = new Map([[G, IDENT]]);
   for (const p of doc.parts) poses.set(p.id, partPose(p));
-  const flat = doc.parts.every((p) => isBeam(p) && fam(p) === 'y');
 
   // ---- rigid clusters -----------------------------------------------------
   const up = new Map([[G, G]]);
@@ -70,6 +69,9 @@ export function buildMJCF(doc, opts = {}) {
     for (let k = 1; k < mem.length; k++) union(mem[0].id, mem[k].id);
     if (!mem.length) warnings.push({ level: 'info', text: `Il servo ${s.model} non muove niente: metti una trave o un blocco sul suo albero.`, ids: [s.id] });
   }
+
+  // everything that can move lies in upright planes
+  const flat = doc.parts.every((p) => (isBeam(p) && fam(p) === 'y') || find(p.id) === find(G));
 
   // ---- hinges between clusters ---------------------------------------------
   const edges = [];
@@ -292,7 +294,7 @@ export function buildMJCF(doc, opts = {}) {
     const [a, b] = e.a === gc ? [e.b, e.a] : [e.a, e.b];
     const b2 = b === gc ? '' : ` body2="${clusterBody(b)}"`;
     const pose = poses.get(repOf(a));
-    // on the wall one point is enough (everything turns about the same axis); in space a hinge
+    // in one plane one point is enough (everything turns about the same axis); in space a hinge
     // needs two points on its axis
     const pts = flat ? [e.joint.pos] : [vadd(e.joint.pos, vscale(e.joint.axis, 4)), vadd(e.joint.pos, vscale(e.joint.axis, -4))];
     for (const p of pts) eqXml.push(`<connect body1="${clusterBody(a)}"${b2} anchor="${fm(localPt(pose, p))}"/>`);

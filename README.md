@@ -12,14 +12,16 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 |---|---|
 | W A S D, mouse | Cammina e guardati attorno (due volte W: corri) |
 | Spazio, Shift | Salta, cammina piano. Due volte Spazio: vola, poi Spazio sale e Shift scende |
-| Tasto destro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco o tiri una trave |
-| Tasto sinistro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
+| Tasto sinistro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco o tiri una trave |
+| Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
 | R, Z | Ruota, annulla |
 | F | Finisce il filo |
-| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, tasto destro afferra un pezzo |
+| P | Prova la macchina: guarda un motore e giralo con la rotella o Q ed E, tenendo premuto il sinistro afferri un pezzo |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
+
+Si costruisce ovunque sul prato, senza pareti né basi forate. I blocchi si incollano a quello che toccano; travi e blocchi posati su una trave restano fissati da un perno, e per farli girare si clicca quel foro con il **Perno liscio**. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
 
@@ -28,7 +30,7 @@ Se il browser non permette di catturare il mouse, si trascina per guardarsi atto
 | Attrezzo | Tasto | Cosa fa |
 |---|---|---|
 | Mano | V, 1 | Seleziona e sposta; in simulazione trascina i pezzi. Frecce e Pag↑/Pag↓ spostano di un foro, R ruota, Ctrl+D duplica |
-| Blocco | C, 2 | Clic su una faccia (pavimento, muro, un altro pezzo): il blocco ci si appoggia. Trascina per farlo lungo o a piastra, clic destro lo toglie |
+| Blocco | C, 2 | Clic sul terreno o su una faccia di un altro pezzo: il blocco ci si appoggia. Trascina per farlo lungo o a piastra, clic destro lo toglie |
 | Trave | B, 3 | Clic su un foro, clic sul punto finale. La trave si stende sul piano della faccia cliccata e nasce imperniata al foro di partenza |
 | Perno | P, 4 | Unisce il pezzo cliccato con quello dietro. Clic su un perno esistente per cambiarne il tipo |
 | Servo | M, 5 | Scegli il modello e clicca un foro: il corpo si appoggia lì, l'albero esce verso di te. Quello che metti sull'albero gira con lui |
@@ -56,7 +58,7 @@ Idee prese dai CAD veri (SolidWorks e simili), ridotte a un clic.
 - **Numeri al volo, come in Fusion 360**: mentre disegni una trave scrivi i fori, Tab per l'angolo, Invio. Lo stesso mentre tiri una freccia, una piastrina o un blocco nuovo. Tab porta ai campi del pannello, Invio conferma e torna alla scena, la rotella cambia il valore.
 - **Unisci** (J): clicca un foro di una trave, poi il foro di destinazione. La trave ci va da sola, anche su un altro piano, e viene imperniata.
 - **Percorso dei fili a nodi**: un filo selezionato mostra i suoi punti numerati. Trascini un numero su un altro foro, occhiello o puleggia per spostarlo, trascini un + per aggiungere un passaggio, clic destro lo toglie. Mentre disegni, accanto al mouse c'è scritto cosa farà il clic e Backspace toglie l'ultimo punto.
-- **Albero**: nel pannello, cosa è attaccato a cosa partendo dalla base fissa, con il tipo di unione. Si aggiorna a ogni modifica e un clic seleziona il pezzo.
+- **Albero**: nel pannello, cosa è attaccato a cosa partendo dal terreno, con il tipo di unione. Si aggiorna a ogni modifica e un clic seleziona il pezzo.
 - **Sequenza**: Riproduci diventa Pausa, Stop riporta alla prima posa.
 - **Occhielli facili**: con il Filo basta puntare di fianco a una trave e l'occhiello più vicino si aggancia da solo; tutti gli occhielli di quella trave si illuminano.
 - **Schede a destra**: Pezzo, Comandi, Albero, Libreria, Distinta. Gli avvisi restano sempre visibili in basso.
@@ -73,9 +75,9 @@ Idee prese dai CAD veri (SolidWorks e simili), ridotte a un clic.
 
 ### Regole del gioco
 
-- **I blocchi si incollano** a quello che toccano: altri blocchi, il muro, il pavimento, il corpo di un servo. Una spunta sul blocco toglie la colla, per i pezzi che devono muoversi accanto ad altri.
+- **I blocchi si incollano** a quello che toccano: altri blocchi, il terreno, il corpo di un servo. Una spunta sul blocco toglie la colla, per i pezzi che devono muoversi accanto ad altri.
 - **Le travi non si incollano**: si uniscono coi perni. Perno liscio = cerniera, perno a croce = bloccato.
-- **Ogni blocco ha un foro su tutte le facce**: è il raccordo per passare da un piano all'altro (una trave contro il muro, una in piano, una di taglio).
+- **Ogni blocco ha un foro su tutte le facce**: è il raccordo per passare da un piano all'altro (una trave in piedi, una in piano, una di taglio).
 - **Un servo fa girare ciò che sta sul suo albero**, trave o blocco, con la coppia, la velocità e la corsa del modello scelto.
 
 ### Servo in libreria

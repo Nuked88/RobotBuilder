@@ -1,12 +1,12 @@
 // Document model and geometry helpers.
-// Editor units are millimetres. World axes follow MuJoCo: x right, z up, y into the wall board.
+// Editor units are millimetres. World axes follow MuJoCo: x right, z up, y away from the viewer.
 //
 // Everything sits on a cubic lattice with an 8 mm pitch. A flat piece (beam, pin, pulley, winch,
 // servo) belongs to a "family" n: the axis its holes run along.
-//   n = 'y' (default): lies against the wall board, holes point at the viewer
+//   n = 'y' (default): stands upright, holes point at the viewer
 //   n = 'z': lies flat like on a table, holes point up
 //   n = 'x': stands sideways, holes point right
-// Inside its family a piece is described exactly as on the wall: (x, z) in the plane, `layer`
+// Inside its family a piece is described exactly as on a drawing: (x, z) in the plane, `layer`
 // along the hole axis, `angle` in the plane. toWorld() turns that into world millimetres, so the
 // whole planar logic (holes, pins, eyelets) is shared by the three families.
 // Blocks are plain boxes of lattice cells with a hole through every cell along all three axes:
@@ -16,8 +16,8 @@ export const P = 8;            // hole pitch (mm)
 export const LAYER = 8;        // layer pitch (mm)
 export const BEAM_W = 7.2;     // beam width and thickness (mm)
 export const HOLE_R = 2.4;     // hole radius (mm)
-export const BOARD = { x0: -160, x1: 160, z0: 8, z1: 240 }; // grid of wall board holes
-export const FLOOR = { z: 4, x0: -320, x1: 320, y0: -480, y1: -8 }; // baseplate: top surface height, grid of holes
+export const FLOOR = { z: 4, x0: -440, x1: 440, y0: -600, y1: 280 }; // the ground: height, and the flat part to build on
+const BOARD = { x0: -160, x1: 160, z0: 8, z1: 240 }; // the pegboard wall old designs hung from (see wallToStand)
 export const EPS = 0.6;        // mm tolerance for "same hole"
 export const GUIDE_R = 1.5;    // eyelet (cable guide) ring radius (mm)
 export const GUIDE_OFF = BEAM_W / 2 + GUIDE_R - 0.2; // eyelet centre from the beam axis (mm)
@@ -55,7 +55,7 @@ export function winchForce(w) {
 export const layerY = (L) => -L * LAYER;
 
 export function emptyDoc() {
-  return { app: 'RobotBuilder', version: 2, nextId: 1, parts: [], pins: [], pulleys: [], winches: [], strings: [], settings: { gravity: true } };
+  return { app: 'RobotBuilder', version: 2, nextId: 1, parts: [], pins: [], pulleys: [], winches: [], strings: [], settings: { gravity: true, noWall: true } };
 }
 
 export function newId(doc) { return doc.nextId++; }
@@ -174,19 +174,12 @@ export function beamEnd(part) { return holePos(part, part.holes - 1); }
 
 const lat = (v) => Math.abs(Math.round(v / P) * P - v) < EPS;
 
-export function onGrid(x, z) {
+function onGrid(x, z) {
   return lat(x) && lat(z) && x >= BOARD.x0 - EPS && x <= BOARD.x1 + EPS && z >= BOARD.z0 - EPS && z <= BOARD.z1 + EPS;
 }
-// Hole of the baseplate, in the coordinates of family 'z' (x, z = world x, y).
+// Point of the ground, in the coordinates of family 'z' (x, z = world x, y).
 export function onFloor(x, y) {
   return lat(x) && lat(y) && x >= FLOOR.x0 - EPS && x <= FLOOR.x1 + EPS && y >= FLOOR.y0 - EPS && y <= FLOOR.y1 + EPS;
-}
-
-export function snapGrid(x, z) {
-  return {
-    x: Math.min(BOARD.x1, Math.max(BOARD.x0, Math.round(x / P) * P)),
-    z: Math.min(BOARD.z1, Math.max(BOARD.z0, Math.round(z / P) * P)),
-  };
 }
 
 const near = (a, b) => Math.abs(a.x - b.x) < EPS && Math.abs(a.z - b.z) < EPS;
@@ -273,14 +266,14 @@ export function servoMount(doc, servo) {
   return holeAt(doc, fam(servo), servo.x, servo.z, servo.layer - (servo.dir || 1) * (sp.layers + 1)) || { kind: 'world' };
 }
 
-// Rigid joins that need no pin: solids (blocks, servo cases) stick to the solids, the wall and the
-// baseplate they touch, and a servo to what it is mounted on. Pairs [a, b] of part ids, 'G' = fixed.
+// Rigid joins that need no pin: solids (blocks, servo cases) stick to the solids and the
+// ground they touch, and a servo to what it is mounted on. Pairs [a, b] of part ids, 'G' = fixed.
 export function glueLinks(doc) {
   const out = [];
   const solids = doc.parts.filter((p) => !isBeam(p)).map((p) => ({ p, box: solidBox(p), glue: p.glue !== false }));
   for (let i = 0; i < solids.length; i++) {
     const a = solids[i];
-    if (a.glue && (a.box.min[2] <= FLOOR.z + 0.9 || boxesTouch(a.box, WALL_BOX))) out.push([a.p.id, 'G']);
+    if (a.glue && a.box.min[2] <= FLOOR.z + 0.9) out.push([a.p.id, 'G']);
     if (isServo(a.p)) {
       const m = servoMount(doc, a.p);
       if (m.kind === 'part') out.push([a.p.id, m.part.id]);
@@ -297,10 +290,9 @@ export function glueLinks(doc) {
 
 // ---------------------------------------------------------------- holes, pins, mounts
 // What has a hole at (x, z) on layer L of family n:
-// {kind:'board', floor?} | {kind:'part', part, i} | null. Blocks have i = -1.
+// {kind:'board'} (the ground) | {kind:'part', part, i} | null. Blocks have i = -1.
 export function holeAt(doc, n, x, z, L) {
-  if (L === 0 && n === 'y' && onGrid(x, z)) return { kind: 'board' };
-  if (L === 0 && n === 'z' && onFloor(x, z)) return { kind: 'board', floor: true };
+  if (L === 0 && n === 'z' && onFloor(x, z)) return { kind: 'board' };
   let w = null;
   for (const part of doc.parts) {
     if (isBeam(part)) {
@@ -329,7 +321,7 @@ export function layerBehind(doc, n, x, z, L, sgn = 1, except = null) {
 export function pinMembers(doc, pin) {
   const out = [], n = fam(pin);
   for (let L = pin.lo; L <= pin.hi; L++) {
-    if (L === 0 && ((n === 'y' && onGrid(pin.x, pin.z)) || (n === 'z' && onFloor(pin.x, pin.z)))) { out.push({ kind: 'board', layer: 0 }); continue; }
+    if (L === 0 && n === 'z' && onFloor(pin.x, pin.z)) { out.push({ kind: 'board', layer: 0 }); continue; }
     let w = null;
     for (const part of doc.parts) {
       if (isBeam(part)) {
@@ -353,6 +345,31 @@ export function pinAt(doc, n, x, z, L) {
 export function mountOf(doc, item) {
   return holeAt(doc, fam(item), item.x, item.z, item.layer - (item.dir || 1)) || { kind: 'world' };
 }
+// Designs made when there was a pegboard wall behind everything: whatever hung from it now hangs
+// from a real panel of blocks standing on the ground, in the same place, with the same holes.
+export function wallToStand(doc) {
+  if (doc.settings?.noWall) return doc;
+  (doc.settings ||= {}).noWall = true;
+  const pts = [], flatY = (o) => fam(o) === 'y';
+  const add = (x, z) => { if (onGrid(x, z)) pts.push([Math.round(x / P) * P, Math.round(z / P) * P]); };
+  for (const pin of doc.pins) if (flatY(pin) && pin.lo <= 0 && pin.hi >= 0) add(pin.x, pin.z);
+  for (const w of [...doc.pulleys, ...doc.winches]) if (flatY(w) && w.layer - (w.dir || 1) === 0) add(w.x, w.z);
+  for (const p of doc.parts) {
+    if (isServo(p) && flatY(p) && p.layer - (p.dir || 1) * ((servoSpec(p) || SERVO_MODELS.SG90).layers + 1) === 0) add(p.x, p.z);
+    if (isBeam(p) || p.glue === false) continue;
+    const b = solidBox(p);
+    if (!boxesTouch(b, WALL_BOX)) continue;
+    for (const x of [b.min[0], b.max[0]]) for (const z of [b.min[2], b.max[2]]) add(Math.round((x + (x === b.min[0] ? 4 : -4)) / P) * P, Math.max(P, Math.round((z + (z === b.min[2] ? 4 : -4)) / P) * P));
+  }
+  for (const s of doc.strings) for (const a of s.anchors) if (a.t === 'board') add(a.x, a.z);
+  if (!pts.length) return doc;
+  const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0])), z1 = Math.max(...pts.map((q) => q[1]));
+  const stand = { id: doc.nextId++, type: 'block', name: 'Sostegno', c: [x0, 0, P], s: [(x1 - x0) / P + 1, 1, z1 / P], color: BLOCK_COLORS[0] };
+  doc.parts.push(stand);
+  for (const s of doc.strings) s.anchors = s.anchors.map((a) => (a.t === 'board' ? { t: 'pt', part: stand.id, p: worldToLocal(stand, { x: a.x, y: -P / 2, z: a.z }).map((v) => +v.toFixed(3)) } : a));
+  return doc;
+}
+
 export const wheelWorld = (w) => toWorld(fam(w), w.x, w.z, w.layer);
 
 export function findById(doc, id) {
