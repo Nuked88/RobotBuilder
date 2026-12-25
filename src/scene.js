@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
   P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
-  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
+  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -279,6 +279,32 @@ export class View {
     return (this.blockTex = t);
   }
 
+  // A wheel n cells wide, its axle along y before it is turned: tyre with treads, rim with holes.
+  rimGeometry(n) {
+    this.rimGeo ||= new Map();
+    if (this.rimGeo.has(n)) return this.rimGeo.get(n);
+    const r = (n * P) / 2 - 0.05, w = 7.2, inner = r * 0.66, treads = Math.round(r * 1.5);
+    const shape = new THREE.Shape().absarc(0, 0, r - 0.7, 0, Math.PI * 2);
+    shape.holes.push(new THREE.Path().absarc(0, 0, inner, 0, Math.PI * 2, true));
+    const tyre = [new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false, curveSegments: 40 }).translate(0, 0, -w / 2).rotateX(Math.PI / 2).toNonIndexed()];
+    for (let i = 0; i < treads; i++) for (const s of [-1, 1]) tyre.push(new THREE.BoxGeometry(1.5, w * 0.46, 1.4).rotateX(s * 0.35).translate(r - 0.72, s * w * 0.25, 0).rotateY(((i + (s > 0 ? 0.5 : 0)) / treads) * Math.PI * 2).toNonIndexed());
+    const disc = new THREE.Shape().absarc(0, 0, inner, 0, Math.PI * 2), k = n > 3 ? 5 : 3, at = inner * 0.6, hr = inner * (n > 3 ? 0.24 : 0.2);
+    for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2; disc.holes.push(new THREE.Path().absarc(Math.cos(a) * at, Math.sin(a) * at, hr, 0, Math.PI * 2, true)); }
+    const rim = new THREE.ExtrudeGeometry(disc, { depth: w * 0.62, bevelEnabled: false, curveSegments: 28 }).translate(0, 0, -w * 0.31).rotateX(Math.PI / 2);
+    for (const g of tyre) g.deleteAttribute('uv');
+    const out = { tyre: mergeGeometries(tyre), rim, hub: new THREE.CylinderGeometry(3.3, 3.3, w + 0.8, 20) };
+    this.rimGeo.set(n, out);
+    return out;
+  }
+  // Its meshes, with the hub at the origin and the axle along world axis k.
+  rimMeshes(n, k, color) {
+    const q = this.rimGeometry(n), g = new THREE.Group(), std = (c, roughness) => new THREE.MeshStandardMaterial({ color: c, roughness });
+    const mat = std(color, 0.5);
+    g.add(new THREE.Mesh(q.tyre, std('#23262c', 0.9)), new THREE.Mesh(q.rim, mat), new THREE.Mesh(q.hub, std('#d9dde3', 0.4)));
+    if (k === 0) g.rotation.z = Math.PI / 2; else if (k === 2) g.rotation.x = Math.PI / 2;
+    return { g, mat };
+  }
+
   // Crates and balls: one picture per face, planks with the holes you can pin a beam to.
   toyGeometry(kind, n) {
     this.toyGeo ||= new Map();
@@ -340,7 +366,8 @@ export class View {
     boss.position.set(0, b.c[1] - b.h[1] - (SERVO_GAP + 1.2) / 2 + 1.2, 0);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(b.h[0] * 2, 1.2, b.h[2] * 2), topMat);
     cap.position.set(b.c[0], b.c[1] - b.h[1] + 0.6, 0);
-    body.add(box, tabs, cap, boss);
+    body.add(box, cap, boss);
+    if (!sp.spin) body.add(tabs);
     for (const side of [1, -1]) {
       const lab = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(b.h[0] * 1.5, 26), Math.min(b.h[0] * 1.5, 26) * 0.3125), new THREE.MeshBasicMaterial({ map: this.labelTexture(sp.name) }));
       lab.position.set(b.c[0], b.c[1] + b.h[1] * 0.25, side * (b.h[2] + 0.06));
@@ -358,8 +385,39 @@ export class View {
     arm.position.set(3, LAYER / 2 + 0.55, 0);
     const screw = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.4 }));
     screw.position.y = -LAYER / 2 - 1.5;
-    horn.add(shaft, disc, arm, screw);
+    horn.add(shaft, screw);
+    if (!sp.spin) horn.add(disc, arm);
     return { body, horn, mat };
+  }
+
+  // One piece in its own frame: {g, mat}, and for a servo the horn that turns with its shaft.
+  partMesh(p) {
+    const g = new THREE.Group();
+    let mat, horn;
+    if (p.toy) {
+      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: p.toy === 'heavy' ? 0.4 : 0.7, metalness: p.toy === 'heavy' ? 0.35 : 0, map: this.toyTexture(p.toy, p.s[0]) });
+      g.add(new THREE.Mesh(this.toyGeometry(p.toy, p.s[0]), mat));
+    } else if (p.wheel) {
+      const m = this.rimMeshes(Math.max(...p.s), wheelAxis(p), p.color);
+      mat = m.mat; m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
+      g.add(m.g);
+    } else if (isBlock(p)) {
+      mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[1], roughness: 0.55, map: this.blockTexture() });
+      const geo = this.blockGeometry(p.s);
+      g.add(new THREE.Mesh(geo, mat));
+      const edges = new THREE.LineSegments(geo.userData.edges, this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+      edges.raycast = () => {};
+      g.add(edges);
+    } else if (isServo(p)) {
+      const sm = this.servoMeshes(p);
+      mat = sm.mat;
+      g.add(sm.body);
+      horn = sm.horn;
+    } else {
+      mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[(p.layer - 1) % BEAM_COLORS.length], roughness: 0.45, metalness: 0.0 });
+      g.add(new THREE.Mesh(this.beamGeometry(p.holes), mat), new THREE.Mesh(this.guideGeometry(p.holes), mat));
+    }
+    return { g, mat, horn };
   }
 
   // ---------------------------------------------------------------- document
@@ -370,27 +428,8 @@ export class View {
     this.objects.clear();
     const horns = [];
     for (const p of doc.parts) {
-      const g = new THREE.Group();
-      let mat;
-      if (p.toy) {
-        mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: p.toy === 'heavy' ? 0.4 : 0.7, metalness: p.toy === 'heavy' ? 0.35 : 0, map: this.toyTexture(p.toy, p.s[0]) });
-        g.add(new THREE.Mesh(this.toyGeometry(p.toy, p.s[0]), mat));
-      } else if (isBlock(p)) {
-        mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[1], roughness: 0.55, map: this.blockTexture() });
-        const geo = this.blockGeometry(p.s);
-        g.add(new THREE.Mesh(geo, mat));
-        const edges = new THREE.LineSegments(geo.userData.edges, this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
-        edges.raycast = () => {};
-        g.add(edges);
-      } else if (isServo(p)) {
-        const sm = this.servoMeshes(p);
-        mat = sm.mat;
-        g.add(sm.body);
-        horns.push([p, sm.horn]);
-      } else {
-        mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[(p.layer - 1) % BEAM_COLORS.length], roughness: 0.45, metalness: 0.0 });
-        g.add(new THREE.Mesh(this.beamGeometry(p.holes), mat), new THREE.Mesh(this.guideGeometry(p.holes), mat));
-      }
+      const { g, mat, horn } = this.partMesh(p);
+      if (horn) horns.push([p, horn]);
       g.traverse((m) => { if (m.isMesh) { m.castShadow = !m.userData.flat; m.receiveShadow = true; m.userData.id = p.id; m.userData.kind = 'part'; } });
       this.placePart(g, p);
       this.world.add(g);
@@ -446,6 +485,15 @@ export class View {
       o.group.position.copy(to.p).sub(c).applyQuaternion(q).add(c);
       o.group.quaternion.copy(to.q).premultiply(q);
       o.to = to;
+    }
+  }
+  // Just moved by d (mm): show them on their way there.
+  glideFrom(ids, d) {
+    for (const id of ids) {
+      const o = this.objects.get(id);
+      if (o?.kind !== 'part') continue;
+      o.to = { p: o.group.position.clone(), q: o.group.quaternion.clone() };
+      o.group.position.x -= d[0]; o.group.position.y -= d[1]; o.group.position.z -= d[2];
     }
   }
   pop(id) { (this.pops ||= new Map()).set(id, 0); }

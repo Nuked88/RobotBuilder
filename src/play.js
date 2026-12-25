@@ -3,7 +3,7 @@
 import { THREE } from './scene.js';
 import { FLOOR } from './model.js';
 import { groundAt } from './terrain.js';
-import { challengeById, attempt } from './challenges.js';
+import { challengeById, attempt, starCount } from './challenges.js';
 
 const LS = 'robotbuilder.challenges';
 export const ICE = 0x4ad2ff;
@@ -78,15 +78,24 @@ function drawZone(c, view) {
       }
     }
   }
+  // gates: a green curtain in the next one, a number over each
+  g.userData.gates = (c.gates || []).map(([x, y], i) => {
+    const m = add(new THREE.Mesh(new THREE.PlaneGeometry(184, 64), green(0.34)));
+    m.rotation.x = Math.PI / 2; m.position.set(x, y, FLOOR.z + 32);
+    const l = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: view.labelTexture(String(i + 1)), transparent: true })));
+    l.scale.set(38, 12, 1); l.position.set(x, y, 86);
+    return m;
+  });
   g.userData.soft = soft;
   return g;
 }
 
 // ---------------------------------------------------------------- challenges
 const secs = (t) => `${t.toFixed(1).replace('.', ',')} s`, cm = (v) => `${String(v).replace('.', ',')} cm`;
+export const starsOf = (c, v) => '★★★☆☆'.slice(3 - starCount(c, v), 6 - starCount(c, v));
 export const result = (c, v) => (c.score ? cm(v) : secs(v));
 
-export function createGame({ S, view, panel, onWin }) {
+export function createGame({ S, view, panel, onWin, onGate = () => {} }) {
   const best = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { return {}; } })();
   const root = new THREE.Group();
   let shown = null, run = null, html = '', last = null;
@@ -97,36 +106,42 @@ export function createGame({ S, view, panel, onWin }) {
     get running() { return !!run; },
     start() { const c = game.now; run = c ? { c, a: attempt(c, S.doc), won: null } : null; last = null; },
     stop() { if (run?.won) last = { id: run.c.id, ...run.won }; run = null; },
-    forget() { last = null; },
+    forget() { last = null; game.hint = ''; },
+    hint: '', // how to drive the machine that was shown, if one was
+    redraw() { html = ''; },
     // Draws the goal and keeps the score. True while a challenge is open.
     tick(now) {
       const c = game.now;
       if (shown !== (c && c.id)) { shown = c && c.id; root.clear(); if (c) root.add(drawZone(c, view)); html = ''; }
       if (!c) { run = null; return false; }
-      let done = false, body;
+      let done = false, body, gate = 0;
       const rec = best[c.id];
       if (run && S.sim) {
         const r = run.a.tick(S.sim.time, (id) => S.sim.bodyPose(id));
-        done = r.done;
+        done = r.done; gate = r.gate ?? 0;
+        if (gate !== run.gate) { if (run.gate !== undefined && !r.won) onGate(); run.gate = gate; }
         if (r.won) {
           const v = c.score ? r.score : run.won?.v ?? run.a.won, better = rec === undefined || (c.score ? v > rec : v < rec);
           run.won = { v, record: better || !!run.won?.record };
           if (better) { best[c.id] = v; try { localStorage.setItem(LS, JSON.stringify(best)); } catch { /* storage blocked */ } }
           if (r.first) onWin(c);
-          body = wonText(c, run.won) + '<small>P torna a costruire, per provare a fare meglio. Le altre sfide sono nel menu (Esc).</small>';
+          body = wonText(c, run.won) + '<small>Invio per rifarla subito, P per cambiare la macchina. Le altre sfide sono nel menu (Esc).</small>';
         } else {
           const wait = done && c.hold ? `Tienila lì ancora ${secs(Math.max(0, c.hold - r.held))}` : r.text;
-          body = `<b>${c.name}<em>${secs(S.sim.time)}</em></b><span>${wait}</span><i class="wprog"><u style="width:${Math.round(r.p * 100)}%"></u></i>`;
+          body = `<b>${c.name}<em>${secs(run.a.clock(S.sim.time))}</em></b><span>${wait}</span><i class="wprog"><u style="width:${Math.round(r.p * 100)}%"></u></i>${game.hint ? `<small>${game.hint}</small>` : ''}`;
         }
       } else if (last?.id === c.id) body = wonText(c, last) + '<small>Cambia la macchina e premi P per fare meglio, oppure scegli un\'altra sfida dal menu (Esc).</small>';
-      else body = `<b>Sfida: ${c.name}</b><span>${c.goal}</span><small>${c.tip}</small><small>${rec === undefined ? 'Premi P quando la macchina è pronta.' : `Il tuo record: ${result(c, rec)}`}</small>`;
+      else body = `<b>Sfida: ${c.name}</b><span>${c.goal}</span><small>${c.tip}</small><small>${rec === undefined ? 'P per provarla. H se vuoi vedere una macchina che ci riesce.' : `Il tuo record: ${result(c, rec)} ${starsOf(c, rec)}. ${nextStar(c, rec)}`}</small>`;
       if (body !== html) { html = body; panel.innerHTML = body; panel.dataset.i = ''; }
       panel.hidden = false;
+      const gates = root.children[0]?.userData.gates || [], at = run ? gate : 0;
+      gates.forEach((m, i) => { m.visible = i === at; });
       const pulse = 1 + (done ? 0.8 : 0.18) * Math.sin(now * (done ? 0.012 : 0.003));
       for (const m of root.children[0]?.userData.soft || []) m.opacity = Math.min(1, m.userData.o * pulse * (done ? 2 : 1));
       return true;
     },
   };
-  const wonText = (c, w) => `<b class="won">Sfida vinta: ${result(c, w.v)}</b><span>${w.record ? 'È il tuo record.' : `Il tuo record resta ${result(c, best[c.id])}.`}</span>`;
+  const nextStar = (c, v) => { const n = starCount(c, v); return n > 2 ? 'Tre stelle, il massimo!' : `Per ${n + 1} stelle: ${c.score ? 'almeno' : 'entro'} ${result(c, c.stars[n - 1])}.`; };
+  const wonText = (c, w) => `<b class="won">Sfida vinta: ${result(c, w.v)}<em>${starsOf(c, w.v)}</em></b><span>${w.record ? 'È il tuo record.' : `Il tuo record resta ${result(c, best[c.id])}.`} ${nextStar(c, w.v)}</span>`;
   return game;
 }

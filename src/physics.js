@@ -75,7 +75,11 @@ export class Sim {
       const turn = (c.winch?.[info.winch] ?? 0) / 1000;
       set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed, info.winch);
     }
-    for (const [pid, a] of Object.entries(this.servoId)) set(a, ((c.servo?.[pid] ?? 0) * Math.PI) / 180, this.meta.servos[pid].speed, pid);
+    for (const [pid, a] of Object.entries(this.servoId)) {
+      const w = this.meta.servos[pid].spin; // turning for ever: a speed in percent, reached in a tenth of a second
+      if (w) set(a, (Math.max(-100, Math.min(100, c.servo?.[pid] ?? 0)) / 100) * w, w * 10);
+      else set(a, ((c.servo?.[pid] ?? 0) * Math.PI) / 180, this.meta.servos[pid].speed, pid);
+    }
   }
 
   step(seconds, drag) {

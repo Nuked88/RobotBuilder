@@ -1,0 +1,108 @@
+// Machines to build together, one piece at a time: a hologram shows what comes next and where.
+// {1+} in a text is the key that moves the first motor forward, {1-} back.
+// Each plan lists its pieces in building order; pins and glue join in as soon as both ends exist.
+import { wheelAt } from './model.js';
+
+const block = (c, s, color) => ({ type: 'block', c, s, color });
+const beam = (o) => ({ type: 'beam', color: '#d8342c', ...o });
+const servo = (o) => ({ type: 'servo', model: 'SG90', angle: 0, ...o });
+const weld = (n, x, z, lo) => ({ n, x, z, lo, hi: lo + 1, type: 'weld' });
+const V = (o) => ({ n: 'z', ...o }); // shaft or holes facing up
+const say = (o, note) => ({ ...o, note });
+
+// A little car with four driven wheels, its nose towards +y. (x, y): where its middle goes.
+export function car(x = 0, y = 0) {
+  const wheel = (s, dy) => wheelAt('x', y + dy, 24, x / 8 + s * 5, 5);
+  const motor = (s, dy) => servo({ model: 'N20', n: 'x', x: y + dy, z: 24, layer: x / 8 + s * 5, ...(s < 0 ? { dir: -1 } : {}) });
+  return [
+    say(block([x - 8, y - 32, 24], [3, 9, 1], '#d8342c'), 'Il telaio: tutto il resto si attacca qui.'),
+    say(motor(-1, -32), 'Un motore che gira senza fine. Ne servono quattro.'),
+    motor(1, -32), motor(-1, 32), motor(1, 32),
+    say(wheel(-1, -32), 'La ruota va sull\'albero del motore: girerà con lui.'),
+    wheel(1, -32), wheel(-1, 32), wheel(1, 32),
+    say(block([x - 8, y - 32, 32], [3, 3, 1], '#f2b51c'), 'Per finire, il sedile.'),
+  ];
+}
+
+export const PLANS = [
+  {
+    id: 'auto', name: 'Macchinina', sub: 'Quattro ruote, e poi ci sali e guidi', level: 'Per cominciare',
+    parts: car(),
+    then: [
+      ['Premi P per metterla in moto', (c) => c.running],
+      ['Guarda la macchinina e premi E per salire', (c) => c.riding],
+      ['Guida con W A S D. Con Shift vai a tutta velocità', (c) => c.driven > 260],
+    ],
+    after: 'Ora cambiala: ogni pezzo si toglie, si sposta e si colora. Nella sfida "Percorso" la guidi sotto tre porte, contro il tempo.',
+  },
+  {
+    id: 'catapulta', name: 'Catapulta', sub: 'Un servo veloce, una trave lunga e una palla', level: 'Facile',
+    parts: [
+      say(block([0, 0, 8], [3, 3, 6], '#2b2f36'), 'Una base alta, perché la trave deve girare senza toccare terra.'),
+      say(servo({ x: 8, z: 40, layer: 4 }), 'Il servo, di fianco alla base.'),
+      say(beam({ x: 8, z: 40, layer: 4, angle: 180, holes: 16 }), 'Il braccio: più è lungo, più lancia forte.'),
+      say(block([-120, -40, 48], [3, 3, 1], '#f2b51c'), 'Il cucchiaio, in punta.'),
+      say(block([-120, -40, 56], [1, 3, 1], '#f2b51c'), 'Un bordo, così la palla non scappa indietro.'),
+      say({ type: 'block', toy: 'ball', c: [-112, -40, 56], s: [3, 3, 3], color: '#e8492e', mass: 8, glue: false }, 'E la palla da lanciare.'),
+    ],
+    glue: [[2, 3]],
+    then: [
+      ['Premi P per provarla', (c) => c.running],
+      ['Tieni premuto Shift e premi {1+}: fuoco!', (c) => c.thrown > 90],
+    ],
+    after: 'Invio per tirare di nuovo. Prova ad allungare il braccio, e poi vai alla sfida "Lancio lungo".',
+  },
+  {
+    id: 'braccio', name: 'Braccio robot', sub: 'Uno gira, uno alza: la base di ogni robot', level: 'Facile',
+    parts: [
+      say(block([-24, -56, 8], [7, 5, 1], '#2b2f36'), 'Una base larga, così non si ribalta.'),
+      say(servo(V({ model: 'MG996R', x: 8, z: -40, layer: 7, angle: 180 })), 'Il servo grande, che fa girare tutto.'),
+      say(block([0, -40, 56], [2, 1, 2], '#f2b51c'), 'La torretta, appoggiata sul suo albero.'),
+      say(servo({ n: 'x', x: -40, z: 64, layer: -4, dir: -1 }), 'Un servo piccolo di fianco, che alzerà il braccio.'),
+      say(beam({ n: 'x', x: -40, z: 64, layer: -4, angle: 90, holes: 7 }), 'Il braccio.'),
+    ],
+    then: [
+      ['Premi P per provarlo', (c) => c.running],
+      ['{1+} e {1-} girano la torretta, {2+} e {2-} muovono il braccio', (c) => c.moved >= 2],
+    ],
+    after: 'Con una pinza in punta diventa un braccio vero. La sfida "Sul tavolo" chiede proprio questo.',
+  },
+];
+
+// One machine that wins each challenge: what you see if you ask how it is done.
+const mallet = (n) => [
+  say(servo(V({ x: 8, z: 8 - n * 8, layer: 4 })), 'Il servo, di fianco alla palla.'),
+  say(beam(V({ x: 8, z: 8 - n * 8, layer: 4, angle: 180, holes: n + 1 })), 'La mazza, che passa sopra la palla.'),
+  say(block([8 - n * 8, 8 - n * 8, 16], [1, 1, 2], '#2a6fdb'), 'La testa della mazza, appesa in punta: è lei che colpisce.'),
+];
+export const SOLUTIONS = {
+  torre: {
+    parts: [say(servo(V({ x: -40, z: 8, layer: 4 })), 'Il servo di fianco alla torre.'), say(beam(V({ x: -40, z: 8, layer: 4, angle: -90, holes: 8 })), 'Una trave lunga sul suo albero.')],
+    how: 'Premi P, poi tieni premuto {1-}: la trave spazza via la torre.', drive: [[0.2, [-90]]],
+  },
+  gol: { parts: mallet(7), pins: [weld('z', -48, -48, 3)], how: 'Premi P, poi Shift e {1+} insieme.', drive: [[0.3, [90]]] },
+  alza: {
+    parts: [say(servo({ x: 88, z: 16, layer: 1 }), 'Il servo a terra, davanti alla cassa.'), say(beam({ x: 88, z: 16, layer: 1, angle: 180, holes: 10 }), 'La leva, fissata a un foro della cassa.')],
+    pins: [weld('y', 16, 16, 0)], glue: [[0, 'G']], how: 'Premi P, poi tieni premuto {1+} finché la cassa supera la linea.', drive: [[0.3, [90]]],
+  },
+  tavolo: {
+    parts: [
+      say(servo(V({ model: 'MG996R', x: 8, z: 96, layer: 6 })), 'Il servo grande, dietro la cassa: girerà tutto il braccio.'),
+      say(block([8, 96, 48], [2, 1, 1], '#2a6fdb'), 'La torretta sul suo albero.'),
+      say(servo({ n: 'x', x: 96, z: 56, layer: 4 }), 'Il servo piccolo, che alza.'),
+      say(beam({ n: 'x', x: 96, z: 56, layer: 4, angle: 180, holes: 12 }), 'Il braccio.'),
+      say(beam({ n: 'x', x: 8, z: 56, layer: 3, angle: -90, holes: 6 }), 'Una trave che scende fino alla cassa.'),
+    ],
+    pins: [weld('x', 8, 56, 3), weld('x', 8, 16, 2)],
+    how: 'Premi P. {2+} alza la cassa, {1-} gira il braccio sopra il tavolo, {2-} la posa.', drive: [[0.3, [0, 50]], [1, [-90, 50]], [2, [-90, 21]]],
+  },
+  lancio: {
+    parts: [
+      say(servo(V({ x: 120, z: -392, layer: 4 })), 'Il servo, lontano dalla palla quanto è lunga la mazza.'),
+      say(beam(V({ x: 120, z: -392, layer: 4, angle: -90, holes: 15 })), 'Una mazza lunghissima.'),
+      say(block([120, -504, 16], [1, 1, 2], '#2a6fdb'), 'La testa della mazza.'),
+    ],
+    pins: [weld('z', 120, -504, 3)], how: 'Premi P, poi Shift e {1+} insieme.', drive: [[0.3, [90]]],
+  },
+  percorso: { parts: car(0, -448), how: 'Premi P, sali con E e guida con W A S D dentro le tre porte.', wheels: true },
+};

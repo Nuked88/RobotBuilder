@@ -90,6 +90,7 @@
       <div class="cross" aria-hidden="true"></div>
       <div class="waim" id="wAim"></div>
       <div class="wquest" id="wQuest" hidden></div>
+      <div class="warrow" id="wArrow" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M4 3l17 9-17 9 4-9z"/></svg></div>
       <div class="whud">
         <div class="wtip"><b id="wName"></b><div id="wTip"></div></div>
         <div class="wbar" id="wBar"></div>
@@ -109,23 +110,29 @@
       <div class="wover" id="wChal" hidden role="dialog" aria-label="Sfide">
         <div class="wpanel">
           <div class="dhead"><h2>Sfide</h2><button id="wChalClose">Torna al menu</button></div>
-          <p>Trovi la scena già pronta. Costruisci una macchina attorno e falla lavorare con i tasti dei motori: le mani non valgono.</p>
-          <div id="wCards"></div>
+          <p>Trovi la scena già pronta. Costruisci una macchina e falla lavorare: le mani non valgono. Se ti blocchi, H ti mostra una soluzione.</p>
+          <div class="wcards" id="wCards"></div>
           <button id="wAgain" hidden>Ricomincia da capo quella aperta</button>
+        </div>
+      </div>
+      <div class="wover" id="wPlans" hidden role="dialog" aria-label="Costruisci con me">
+        <div class="wpanel">
+          <div class="dhead"><h2>Costruisci con me</h2><button id="wPlansClose">Torna al menu</button></div>
+          <p>Una sagoma azzurra ti mostra dove va ogni pezzo. Clicchi, e alla fine la provi.</p>
+          <div class="wcards" id="wPlanCards"></div>
         </div>
       </div>
       <div class="wover" id="wMenu" role="dialog" aria-label="Menu">
         <div class="wmenu">
           <div class="wtitle"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>RobotBuilder</h1></div>
           <div class="wbtns">
-            <button id="wPlay" class="go">Entra e costruisci</button>
-            <button id="wSfide" class="wide">Sfide: costruisci una macchina e batti il tuo record</button>
-            <button id="wNew">Nuovo mondo vuoto</button>
+            <button id="wPlay" class="go"></button>
+            <button id="wCostruisci" class="big"><b>Costruisci con me</b><small id="wPlansN"></small></button>
+            <button id="wSfide" class="big"><b>Sfide</b><small id="wSfideN"></small></button>
             <button id="wLoad">I miei progetti</button>
-            <button data-ex="2">Esempio: braccio</button>
-            <button data-ex="0">Esempio: dito</button>
-            <button id="wCad" class="wide">Vista progetto, per misure e dettagli</button>
+            <button id="wNew">Prato vuoto</button>
           </div>
+          <details class="wmore"><summary>Tutti i tasti</summary>
           <dl class="whelp">
             <div><dt>W A S D</dt><dd>cammina (W due volte: corri)</dd></div>
             <div><dt>Mouse</dt><dd>guardati attorno</dd></div>
@@ -142,12 +149,24 @@
             <div><dt>T</dt><dd>ribalta in verticale</dd></div>
             <div><dt>R + mouse</dt><dd>tieni R e muovi: giralo come vuoi</dd></div>
             <div><dt>P</dt><dd>prova la macchina, e di nuovo per fermarla</dd></div>
+            <div><dt>E</dt><dd>nella prova: sali sulla macchina, poi guidi con W A S D</dd></div>
+            <div><dt>C, rotella</dt><dd>alla guida: vista dal sedile, avvicina o allontana</dd></div>
+            <div><dt>H</dt><dd>nelle sfide: mostra una macchina che ci riesce</dd></div>
+            <div><dt>Invio</dt><dd>nella prova: ricomincia subito da capo</dd></div>
             <div><dt>R F, T G…</dt><dd>nella prova: due tasti per ogni motore (con Shift al massimo)</dd></div>
             <div><dt>Clic, destro</dt><dd>nella prova: afferra un pezzo, congelalo a mezz'aria</dd></div>
             <div><dt>X</dt><dd>nella prova: rallentatore</dd></div>
             <div><dt>C</dt><dd>torna davanti al modello</dd></div>
           </dl>
-          <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
+          </details>
+          <details class="wmore"><summary>Altro: esempi, mouse, vista progetto</summary>
+            <div class="wbtns">
+              <button data-ex="2">Esempio: braccio</button>
+              <button data-ex="0">Esempio: dito con i fili</button>
+              <button id="wCad" class="wide">Vista progetto, per misure e dettagli</button>
+            </div>
+            <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
+          </details>
         </div>
       </div>
     </div>

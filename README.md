@@ -36,16 +36,26 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 |---|---|
 | R F, T G, Y H… | Ogni motore ha due tasti, avanti e indietro, scritti sulla sua scheda in basso. Se ne possono tenere premuti più insieme. Si cambiano nelle impostazioni del motore (F), dove c'è anche **Scatta e torna indietro** |
 | Shift + tasto | Il motore va alla sua velocità massima |
-| Q E, rotella | Muovono il motore scelto (1-9) |
+| Rotella | Muove il motore scelto (1-9) |
+| E | Sali sulla macchina che guardi, e di nuovo E per scendere |
+| Invio | Ricomincia subito la prova da capo, anche stando a bordo |
 | Tasto sinistro | Afferra un pezzo, un altro clic lo lascia. La rotella lo avvicina o allontana |
 | Tasto destro | Congela a mezz'aria il pezzo che tieni o che guardi, di nuovo destro lo libera |
 | X | Rallentatore |
 
+**Alla guida.** Una macchina con ruote montate su motori che girano di continuo (N20, TT) si guida con W A S D, senza decidere quale motore gira da che parte: il verso di ognuno si ricava da com'è montato, e si sterza come un carro armato. Shift dà tutta la velocità, C passa dalla vista da dietro a quella dal sedile, la rotella avvicina la vista, Spazio suona il clacson. Gli altri motori tengono i loro tasti.
+
+**Ruote.** Nell'inventario ce ne sono tre misure. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
+
 Nell'inventario, sotto **Da spostare**, ci sono casse, cassette e una palla: restano libere, e una macchina le può spingere, alzare o buttare giù. Le casse hanno i fori, quindi ci si può fissare una trave.
+
+### Costruisci con me
+
+Dal menu (Esc): una macchinina da guidare, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
 
 ### Sfide
 
-Nel menu (Esc) ci sono cinque sfide: buttare giù una torre, fare gol, alzare una cassa, posarla su un tavolo, lanciare una palla lontano. La scena è già pronta, si costruisce la macchina attorno e contano solo i motori. Il tempo o la distanza migliore restano salvati nel browser.
+Nel menu ci sono sei sfide: buttare giù una torre, fare gol, alzare una cassa, posarla su un tavolo, lanciare una palla lontano, guidare sotto tre porte. La scena è già pronta, si costruisce la macchina e contano solo i motori. Vincere vale una stella, farlo in fretta o lontano due o tre; il record resta salvato nel browser. **H** mostra, con le stesse sagome, una macchina che ci riesce (la tua viene messa da parte e Z la riporta).
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
 

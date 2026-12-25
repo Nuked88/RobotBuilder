@@ -13,8 +13,8 @@ import { withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, ro
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
-  guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, TOYS,
+  guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
+  shaftMembers, shiftItem, partLabel, docBounds, TOYS, WHEELS, wheelAt, wheelAxis, hubOf, isSpin, motorName,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -548,9 +548,9 @@ function cellBox(a, b) {
   return { c, s: a.map((v, k) => Math.round(Math.abs(v - b[k]) / P) + 1) };
 }
 // Is there already a solid piece where this one would go?
-function blocked(part, exceptId = null) {
+function blocked(part, exceptId = null, rises = false) {
   const box = solidBox(part);
-  if (box.min[2] < FLOOR.z - 0.5) return true;
+  if (!rises && box.min[2] < FLOOR.z - digs(part)) return true;
   return S.doc.parts.some((p) => p.id !== exceptId && !isBeam(p) && boxesOverlap(box, solidBox(p)));
 }
 // The cell a new block would take when you point at a face.
@@ -590,8 +590,23 @@ function servoCandidate(h) {
   if (h.sgn < 0) s.dir = -1;
   return s;
 }
+const rimGhosts = new Map();
+function ghostRim({ w, bad }) {
+  const n = Math.max(...w.s), k = wheelAxis(w), key = `${n}${k}${bad}`;
+  if (!rimGhosts.has(key)) {
+    const { g } = view.rimMeshes(n, k, bad ? '#ff3b30' : '#f2b51c');
+    g.traverse((m) => { if (m.isMesh) { m.material.transparent = true; m.material.opacity = 0.6; m.material.depthWrite = false; if (bad) m.material.color.set(0xff3b30); } });
+    rimGhosts.set(key, g);
+  }
+  const g = rimGhosts.get(key), d = bad ? 0 : liftFor(w);
+  g.position.set(...hubOf(w));
+  ghost.add(g);
+  if (d) ghostLabels.push({ text: 'la macchina si alza sulle ruote', pos: hubOf(w).map((v, i) => v + (i === 2 ? n * 4 + 4 : 0)), cls: 'ghost' });
+}
 function ghostServo(cand) {
-  const bad = blocked(cand);
+  // a wheel motor too low for the ground lifts its machine, as the wheels will
+  const up = isSpin(cand) && S.hover?.part && liftFor(cand), bad = blocked(cand, null, !!up);
+  if (up && !bad) ghostLabels.push({ text: 'la macchina si alza', pos: partPose(cand).pos.map((v, i) => v + (i === 2 ? 16 : 0)), cls: 'ghost' });
   const key = cand.model + (bad ? '!' : '');
   let g = servoGhosts.get(key);
   if (!g) {
@@ -620,6 +635,12 @@ function updateGhost(sx, sy) {
   const tool = S.tool;
   if (tool === 'block') {
     if (S.blockDraft) { S.blockDraft.ok = ghostBlock(cellBox(S.blockDraft.a, S.blockDraft.b)); return; }
+    if (S.rim) {
+      const h = hoverTarget(sx, sy), c = h && h.t !== 'side' && rimCandidate(h);
+      S.hover = h;
+      if (c) { ghostRim(c); if (h.t !== 'floor') ring(h); }
+      return;
+    }
     const c = blockCellAt(sx, sy);
     S.hoverCell = c;
     if (c) ghostBlock(S.toy ? toyBox(c) : cellBox(c.c, c.c));
@@ -894,13 +915,16 @@ function clickWheel(kind) {
 
 function clickServo() {
   const cand = S.servoCand;
-  if (!cand) { if (S.hover) toast('Qui il servo non ci sta: c\'è già un altro pezzo.'); return; }
+  if (!cand) { if (S.hover) toast('Qui non ci sta: tocca terra o un altro pezzo. Prova un foro più in alto, o T per ribaltarlo.'); return; }
   pushUndo();
   const s = { id: S.doc.nextId++, ...cand };
   S.doc.parts.push(s);
   if (S.hover?.t === 'side') carry.stick(s, S.hover.part);
+  const up = isSpin(s) && S.hover?.part ? liftOnWheels(s) : true;
+  if (!up) { S.doc = JSON.parse(S.undo.pop()); commit(); toast('Qui il motore tocca terra, e questa macchina è attaccata a un pezzo della sfida: non può alzarsi.'); return; }
   commit();
-  toast(`${s.model} montato. Appoggia una trave o un blocco sul suo albero.`);
+  if (up.d) view.glideFrom(up.ids, [0, 0, up.d]);
+  toast(isSpin(s) ? `Motore ${s.model} montato. Ora metti una ruota sul suo albero.` : `${s.model} montato. Appoggia una trave o un blocco sul suo albero.`);
 }
 
 // A crate or a ball where you point: centred on the cell, resting on the face.
@@ -918,6 +942,49 @@ function placeToy(sx, sy) {
   S.doc.parts.push({ id: S.doc.nextId++, type: 'block', toy: S.toy, c: box.c, s: box.s, color: t.color, mass: t.mass, glue: false });
   commit();
   return true;
+}
+
+// ---- wheels: on the shaft of a motor they turn with it, on a plain hole they run free on a pin
+function rimCandidate(h) {
+  const make = (n, x, z, L) => wheelAt(n, x, z, L, S.rim), clash = (w) => { const b = solidBox(w); return S.doc.parts.some((p) => !isBeam(p) && boxesOverlap(b, solidBox(p))); };
+  if (h.t === 'floor') { // standing on the grass, ready to roll away from you
+    const e = view.camera.matrixWorld.elements, n = Math.abs(e[0]) > Math.abs(e[1]) ? 'x' : 'y', z = ((S.rim + 1) / 2) * P, f = toFam(n, { x: h.x, y: h.z, z });
+    const w = make(n, f.x, f.z, Math.round(f.layer));
+    return { w, bad: clash(w) };
+  }
+  const L = h.layer + h.sgn;
+  let w = make(h.n, h.x, h.z, L);
+  if (h.t === 'shaft' && clash(w)) w = make(h.n, h.x, h.z, L + h.sgn); // a little further out on the shaft
+  return { w, bad: clash(w), pin: h.t === 'hole' ? { n: h.n, x: h.x, z: h.z, lo: Math.min(h.layer, L), hi: Math.max(h.layer, L) } : null };
+}
+// How far a machine must go up for this wheel not to sink into the ground (mm).
+const liftFor = (w) => { const d = FLOOR.z - solidBox(w).min[2]; return d > digs(w) ? Math.ceil((d - 0.5) / P) * P : 0; };
+// Raise the machine a wheel belongs to until it stands on the ground: it was built sitting on the
+// grass, now it stands on its wheels. False if it cannot move.
+function liftOnWheels(w) {
+  const d = liftFor(w);
+  if (!d) return true;
+  const doc = S.doc, items = moveSet(w.id, true), ids = new Set(items.map((o) => o.id));
+  if (items.some((o) => o.fixed)) return false;
+  const boards = doc.pins.filter((p) => ids.has(p.id) && pinMembers(doc, p).some((m) => m.kind === 'board'));
+  for (const o of items) shiftItem(o, [0, 0, d]);
+  doc.pins = doc.pins.filter((p) => !boards.includes(p) || pinMembers(doc, p).length > 1);
+  return { d, ids };
+}
+function placeRim(sx, sy) {
+  const h = hoverTarget(sx, sy);
+  if (!h || h.t === 'side') return null;
+  const c = rimCandidate(h);
+  if (c.bad) { toast('Qui la ruota tocca un altro pezzo: provane una più piccola o un altro punto.'); return false; }
+  pushUndo();
+  const w = { id: S.doc.nextId++, ...c.w };
+  S.doc.parts.push(w);
+  if (c.pin) ensurePin(c.pin.n, c.pin.x, c.pin.z, c.pin.lo, c.pin.hi, 'hinge');
+  const up = liftOnWheels(w);
+  if (!up) { S.doc = JSON.parse(S.undo.pop()); commit(); toast('Questa macchina è attaccata a un pezzo della sfida e non può alzarsi sulle ruote.'); return false; }
+  commit();
+  if (up.d) view.glideFrom(up.ids, [0, 0, up.d]);
+  return { up: up.d || 0, on: h.t };
 }
 
 function placeBlock() {
@@ -1864,8 +1931,8 @@ function renderModel() {
 }
 function exportStl() {
   const ids = new Set(selIds());
-  let parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy && ids.has(p.id));
-  if (!parts.length) parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy);
+  let parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy && !p.wheel && ids.has(p.id));
+  if (!parts.length) parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy && !p.wheel);
   if (!parts.length) { toast('Non ci sono travi o blocchi da esportare.'); return; }
   const g = new THREE.Group();
   for (const p of parts) {
@@ -2420,13 +2487,16 @@ function motorList() {
     out.push({ kind: 'winch', id: w.id, obj: w, name: w.name || `Verricello ${++n}`, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
   }
   n = 0;
+  let turns = 0;
   for (const o of servoList()) {
     const [lo, hi] = servoRange(servoParams(o)), c = S.controls.servo, get = () => clamp(c[o.id] ?? 0, lo, hi);
-    out.push({ kind: 'servo', id: o.id, obj: o, name: o.name || `Servo ${++n}`, lo, hi, get, set: put(c, o.id), text: () => `${fmt(get(), 0)}°` });
+    const spin = isSpin(o);
+    out.push({ kind: 'servo', spin, id: o.id, obj: o, name: o.name || (spin ? `Motore ${++turns}` : `Servo ${++n}`), lo, hi, get, set: put(c, o.id), text: () => `${fmt(get() || 0, 0)}${spin ? '%' : '°'}` });
   }
   // two keys each: the ones chosen in the settings, else the first free pair, one above the other
   const taken = new Set(out.flatMap((m) => m.obj.keys || [])), free = KEY_PAIRS.filter((p) => !p.some((k) => taken.has(k)));
-  for (const m of out) { m.keys = m.obj.keys || free.shift() || []; m.snap = !!m.obj.snap; }
+  // motors that go to an angle choose first: wheels are driven from on board
+  for (const m of [...out.filter((q) => !q.spin), ...out.filter((q) => q.spin)]) { m.keys = m.obj.keys || free.shift() || []; m.snap = !!m.obj.snap; }
   return out;
 }
 const KEY_PAIRS = ['RF', 'TG', 'YH', 'UJ', 'IK', 'OL'].map((p) => [...p].map((k) => 'Key' + k));
@@ -2457,6 +2527,7 @@ function keysProp(add, o, editable) {
     };
     row.appendChild(b);
   });
+  if (m.spin) { add('<p class="empty">Gira finché tieni premuto. Se sali a bordo lo guidi con W A S D, senza pensare ai tasti.</p>'); return; }
   const sn = add(`<label class="prop"><span>Scatta e torna indietro</span><input type="checkbox" ${o.snap ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
   sn.querySelector('input').onchange = (e) => { pushUndo(); if (e.target.checked) o.snap = true; else delete o.snap; commit(); };
   add('<p class="empty">Spuntato: premi e va subito in fondo, lasci e torna al centro, come una molla. Altrimenti si muove finché tieni premuto.</p>');
@@ -2500,14 +2571,14 @@ function renderControls() {
       const o = it.o, sv = servoParams(o);
       const [lo, hi] = servoRange(sv);
       const id = `ctl_p${o.id}`;
-      const v = clamp(S.controls.servo[o.id] ?? 0, lo, hi);
-      box.innerHTML = `<div class="row"><label class="name" for="${id}">Servo ${++ns}${o.model ? ' · ' + o.model : ''}</label><span class="val" data-v>${fmt(v, 0)}°</span></div>
+      const v = clamp(S.controls.servo[o.id] ?? 0, lo, hi), unit = isSpin(o) ? '%' : '°';
+      box.innerHTML = `<div class="row"><label class="name" for="${id}">${isSpin(o) ? 'Motore' : 'Servo'} ${++ns}${o.model ? ' · ' + o.model : ''}</label><span class="val" data-v>${fmt(v, 0)}${unit}</span></div>
         <input type="range" id="${id}" min="${lo}" max="${hi}" step="1" value="${v}">
         <div class="row"><span class="val" data-t>coppia —</span><span class="val">max ${fmt(kgcm(sv.tmax), 1)} kg·cm</span></div>
         <div class="meter" data-m><i></i></div>
         <div class="row"><span class="val muted">picco in questa prova</span><span class="val" data-p>—</span></div><div class="note" data-n hidden></div>`;
       const r = box.querySelector('input');
-      r.oninput = () => { liveStart(); S.controls.servo[o.id] = +r.value; box.querySelector('[data-v]').textContent = `${fmt(+r.value, 0)}°`; S.sim?.setControls(S.controls); markDirty(); };
+      r.oninput = () => { liveStart(); S.controls.servo[o.id] = +r.value; box.querySelector('[data-v]').textContent = `${fmt(+r.value, 0)}${unit}`; S.sim?.setControls(S.controls); markDirty(); };
       box.onmouseenter = () => { if (S.selected !== o.id) view.setHighlight(o.id, true, 0x888888); };
       box.onmouseleave = () => { if (S.selected !== o.id) view.setHighlight(o.id, false); };
       box.dataset.pin = o.id;
@@ -2607,13 +2678,13 @@ function renderInspector() {
   };
   // model picker shared by servo parts, motor pins and winches
   const modelPicker = (allowGeneric, onPick) => {
-    segProp([...(allowGeneric ? [['', 'Generico']] : []), ...Object.keys(SERVO_MODELS).map((k) => [k, k])], o.model || '', onPick);
+    segProp([...(allowGeneric ? [['', 'Generico']] : []), ...Object.keys(SERVO_MODELS).filter((k) => isServo(o) || !SERVO_MODELS[k].spin).map((k) => [k, k])], o.model || '', onPick);
   };
   const specSheet = (sp) => {
     add(`<p class="empty">${sp.kind}</p>`);
     info('Coppia', `${fmt(sp.kgcm, 1)} kg·cm`);
-    info('Velocità', `${fmt(60 / sp.speed, 2)} s / 60°`);
-    info('Corsa', `${sp.range}°`);
+    info('Velocità', sp.spin ? `${sp.rpm} giri al minuto` : `${fmt(60 / sp.speed, 2)} s / 60°`);
+    info('Corsa', sp.spin ? 'gira senza fine' : `${sp.range}°`);
     info('Peso', `${fmt(sp.mass * 1000, 0)} g`);
     info('Corpo', `${fmt(sp.body[0], 1)} × ${fmt(sp.body[1], 1)} mm`);
     info('Tensione', sp.volt);
@@ -2663,13 +2734,15 @@ function renderInspector() {
     return;
   }
   if (f.coll === 'parts' && isBlock(o)) {
-    $('inspTitle').textContent = o.toy ? partLabel(o) : 'Blocco';
+    $('inspTitle').textContent = o.toy || o.wheel ? partLabel(o) : 'Blocco';
     info('Misura', `${o.s.map((n) => n * P).join(' × ')} mm`);
     const dims = ['Larghezza', 'Profondità', 'Altezza'];
-    dims.forEach((lbl, k) => numProp(lbl, o.s[k], 1, 40, 1, (v) => { const old = o.s[k]; o.s[k] = v; if (blocked(o, o.id)) { o.s[k] = old; toast('Non c\'è spazio per allungarlo.'); } }, 'fori'));
+    if (o.wheel) segProp(Object.entries(WHEELS).map(([k, t]) => [k, t]), String(Math.max(...o.s)), (v) => { const old = [o.c, o.s], n = 'xyz'[wheelAxis(o)], hub = hubOf(o), f = toFam(n, { x: hub[0], y: hub[1], z: hub[2] }), w = wheelAt(n, f.x, f.z, Math.round(f.layer), +v); o.c = w.c; o.s = w.s; if (S.doc.parts.some((p) => p !== o && !isBeam(p) && boxesOverlap(solidBox(o), solidBox(p))) || !liftOnWheels(o)) { [o.c, o.s] = old; toast('Una ruota così grande qui non ci sta.'); } });
+    else if (!o.toy) dims.forEach((lbl, k) => numProp(lbl, o.s[k], 1, 40, 1, (v) => { const old = o.s[k]; o.s[k] = v; if (blocked(o, o.id)) { o.s[k] = old; toast('Non c\'è spazio per allungarlo.'); } }, 'fori'));
     const rbk = add(`<button ${editable ? '' : 'disabled'}>Ruota di 90° (R)</button>`);
     rbk.onclick = () => rotateSelected(90);
     swatches(BLOCK_COLORS);
+    if (o.wheel) { add('<p class="empty">Sull\'albero di un motore gira con lui. Su un foro qualsiasi gira libera, tenuta da un perno liscio.</p>'); groupActions(); delBtn(); return; }
     numProp('Peso di prova', o.mass ?? 0, 0, 5000, 10, (v) => { if (v > 0) o.mass = v; else delete o.mass; }, 'g');
     add('<p class="empty">0 = il peso vero della plastica. Scrivi i grammi per simulare un carico, per esempio l\'oggetto che il braccio deve alzare.</p>');
     const gl = add(`<label class="prop"><span>Si incolla a ciò che tocca</span><input type="checkbox" ${o.glue !== false ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
@@ -2679,12 +2752,12 @@ function renderInspector() {
     groupActions();
     delBtn();
   } else if (f.coll === 'parts' && isServo(o)) {
-    $('inspTitle').textContent = 'Servo ' + o.model;
+    $('inspTitle').textContent = motorName(o);
     modelPicker(false, (v) => { const old = o.model, L = o.layer; o.layer += (o.dir || 1) * (SERVO_MODELS[v].layers - SERVO_MODELS[old].layers); o.model = v; if (blocked(o, o.id)) { o.model = old; o.layer = L; toast('Questo modello qui non ci sta.'); } });
     specSheet(SERVO_MODELS[o.model]);
     info('Montato', FAM_LABEL[fam(o)].toLowerCase());
     const drives = shaftMembers(S.doc, o);
-    add(`<p class="empty">${drives.length ? `Fa girare: ${drives.map(partLabel).join(', ').toLowerCase()}.` : 'Non muove ancora niente: appoggia una trave o un blocco sul suo albero.'}</p>`);
+    add(`<p class="empty">${drives.length ? `Fa girare: ${drives.map(partLabel).join(', ').toLowerCase()}.` : isSpin(o) ? 'Non muove ancora niente: metti una ruota sul suo albero.' : 'Non muove ancora niente: appoggia una trave o un blocco sul suo albero.'}</p>`);
     keysProp(add, o, editable);
     const rb = add(`<button ${editable ? '' : 'disabled'}>Gira il corpo di 90° (R)</button>`);
     rb.onclick = () => rotateSelected(90);
@@ -2950,10 +3023,10 @@ applyTheme();
 
 // ------------------------------------------------------------------ the world: building from the inside
 const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a cinghia'], [armDemo, 'Braccio con due servo']];
-const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast });
+const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast, liftOnWheels });
 const world = createWorld({
-  carry,
-  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, dragBlock, placeBlock, updateNodes,
+  carry, moveSet, clearGhost,
+  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, placeRim, dragBlock, placeBlock, updateNodes,
   finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
   newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },

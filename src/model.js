@@ -30,7 +30,7 @@ export const BLOCK_COLORS = ['#c9ced6', ...BEAM_COLORS];
 
 // ---------------------------------------------------------------- standard parts
 // Hobby servos, with the figures printed on their datasheets. body = [length, width, height] of
-// the case (mm), shaft = distance of the output shaft from the case centre along its length,
+// the case (mm), shaft = distance of the output shaft from the end of the case along its length,
 // torque in N*m (1 kg*cm = 0.0981 N*m), speed in degrees per second, mass in kg.
 // `layers` is how many lattice layers the case takes under the horn.
 const KGCM = 0.0980665;
@@ -40,8 +40,13 @@ export const SERVO_MODELS = {
   MG996R: { name: 'MG996R', kind: 'Standard, ingranaggi in metallo', body: [40.7, 19.7, 38.5], shaft: 10.2, layers: 5, torque: 11 * KGCM, kgcm: 11, speed: 430, range: 180, mass: 0.055, volt: '6 V', color: '#24272c', top: '#3a3e45' },
   DS3218: { name: 'DS3218', kind: 'Standard digitale, 20 kg', body: [40, 20, 38.5], shaft: 10, layers: 5, torque: 20 * KGCM, kgcm: 20, speed: 375, range: 270, mass: 0.06, volt: '6,8 V', color: '#1d1f23', top: '#b3261e' },
   DS3235: { name: 'DS3235', kind: 'Standard digitale, 35 kg', body: [40, 20, 38.5], shaft: 10, layers: 5, torque: 35 * KGCM, kgcm: 35, speed: 460, range: 270, mass: 0.06, volt: '7,4 V', color: '#1d1f23', top: '#d98a14' },
+  // gearmotors that go round and round, for wheels: `rpm` instead of a speed and a travel
+  N20: { name: 'N20', kind: 'Motoriduttore piccolo 100:1, gira senza fine', spin: true, body: [12, 10, 25], shaft: 6, layers: 3, torque: 0.74 * KGCM, kgcm: 0.74, rpm: 130, mass: 0.0095, volt: '6 V', color: '#c9a23a', top: '#8d9299' },
+  TT: { name: 'TT', kind: 'Motoriduttore giallo 1:48 dei kit di robotica, gira senza fine', spin: true, body: [70, 22, 18], shaft: 11, layers: 3, torque: 0.8 * KGCM, kgcm: 0.8, rpm: 200, mass: 0.0306, volt: '6 V', color: '#f0b51e', top: '#e8e2cf' },
 };
 export const SERVO_GAP = 1.5; // clearance between the top of the case and the horn layer (mm)
+export const isSpin = (o) => !!servoSpec(o)?.spin; // a motor without end stops
+export const motorName = (o) => (isSpin(o) ? 'Motore ' : 'Servo ') + o.model;
 export const servoSpec = (o) => (o && o.model && SERVO_MODELS[o.model]) || null;
 // Pulley sizes offered in the library (radius, mm).
 export const PULLEY_SIZES = [[4, 'Ø 8'], [6, 'Ø 12'], [10, 'Ø 20'], [16, 'Ø 32']];
@@ -204,6 +209,7 @@ export function blockBox(b) {
 }
 function blockHas(b, w) {
   if (b.toy === 'ball') return false;
+  if (b.wheel) return ['x', 'y', 'z'].every((q, k) => Math.abs(w[q] - b.c[k] - ((b.s[k] - 1) * P) / 2) < EPS); // only the hub
   const p = [w.x, w.y, w.z];
   for (let k = 0; k < 3; k++) {
     if (!lat(p[k] - b.c[k])) return false;
@@ -230,6 +236,9 @@ export function servoBox(servo) {
   return { min, max };
 }
 // Axis-aligned box of a solid part (block or servo case), or null for beams.
+// How far a piece may dig into the grass (mm): the case of a small servo beside a block lying on
+// the ground is 2 mm too tall, and nobody should have to care.
+export const digs = (part) => (isServo(part) ? 2.5 : 0.5);
 export function solidBox(part) {
   if (isBlock(part)) return blockBox(part);
   if (isServo(part)) return servoBox(part);
@@ -482,10 +491,21 @@ export const TOYS = {
   box: { name: 'Cassetta', n: 2, mass: 4, color: '#d9a860' },
   ball: { name: 'Palla', n: 3, mass: 8, color: '#e8492e' },
 };
+// Wheels that roll on the ground: a block with `wheel`, one cell thick across its axle, held by its hub.
+export const WHEELS = { 3: 'Ø 24', 5: 'Ø 40', 7: 'Ø 56' };
+export const wheelAxis = (w) => w.s.indexOf(1);
+export const hubOf = (w) => w.c.map((v, k) => v + ((w.s[k] - 1) * P) / 2);
+// The wheel of n cells whose hub is at (x, z) of a layer.
+export function wheelAt(n, x, z, layer, size) {
+  const h = arr(toWorld(n, x, z, layer)), s = [size, size, size], k = AXIS_INDEX[n];
+  s[k] = 1;
+  return { type: 'block', wheel: true, c: h.map((v, i) => Math.round((v - ((s[i] - 1) * P) / 2) * 1000) / 1000), s, color: '#f2b51c', glue: false };
+}
 export function partLabel(part) {
+  if (part.wheel) return `Ruota ${WHEELS[Math.max(...part.s)] || ''}`.trim();
   if (part.toy) return TOYS[part.toy]?.name || 'Oggetto';
   if (isBlock(part)) return `Blocco ${part.s.join('×')}`;
-  if (isServo(part)) return `Servo ${part.model}`;
+  if (isServo(part)) return motorName(part);
   return `Trave da ${part.holes} fori`;
 }
 

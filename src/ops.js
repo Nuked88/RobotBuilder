@@ -2,7 +2,7 @@
 // bill of materials, interference check. Pure functions on the document.
 import {
   P, isBeam, isBlock, isServo, fam, pinMembers, mountOf, shiftItem, docBounds, solidBox, boxesOverlap, holeWorld, partLabel,
-  PIN_LABEL, SERVO_MODELS, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
+  PIN_LABEL, SERVO_MODELS, motorName, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
 } from './model.js';
 
 const COLLS = ['parts', 'pins', 'pulleys', 'winches', 'strings'];
@@ -111,8 +111,9 @@ export function bom(doc, lengths = {}) {
   const add = (label, id, note) => { if (!rows.has(label)) rows.set(label, { label, count: 0, ids: [], note }); const r = rows.get(label); r.count++; r.ids.push(id); };
   for (const p of doc.parts) {
     if (p.toy) continue;
-    if (isBlock(p)) { const s = [...p.s].sort((a, b) => b - a); add(`Blocco ${s.join('×')}`, p.id, `${s.map((n) => n * P).join('×')} mm`); }
-    else if (isServo(p)) add(`Servo ${p.model}`, p.id, SERVO_MODELS[p.model] ? `${String(SERVO_MODELS[p.model].kgcm).replace('.', ',')} kg·cm` : '');
+    if (p.wheel) add(partLabel(p), p.id);
+    else if (isBlock(p)) { const s = [...p.s].sort((a, b) => b - a); add(`Blocco ${s.join('×')}`, p.id, `${s.map((n) => n * P).join('×')} mm`); }
+    else if (isServo(p)) add(motorName(p), p.id, SERVO_MODELS[p.model] ? `${String(SERVO_MODELS[p.model].kgcm).replace('.', ',')} kg·cm` : '');
     else add(partLabel(p), p.id, `${(p.holes - 1) * P + 7.2} mm`.replace('.', ','));
   }
   for (const p of doc.pins) add(PIN_LABEL[p.type] + (p.model ? ' ' + p.model : ''), p.id);

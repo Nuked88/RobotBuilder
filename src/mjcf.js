@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  qInv, qMul, qRot, vadd, vsub, vscale, arr,
+  motorName, wheelAxis, qInv, qMul, qRot, vadd, vsub, vscale, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 
@@ -33,6 +33,7 @@ const relPose = (parent, child) => ({ pos: localPt(parent, child.pos), quat: qMu
 export function servoParams(o) {
   const sp = servoSpec(o) || (isServo(o) ? SERVO_MODELS.SG90 : null);
   const tmax = o.tmax ?? (sp ? sp.torque : 0.2);
+  if (sp?.spin) return { tmax, range: null, spin: (sp.rpm * Math.PI) / 30, armature: 2e-5, travel: [-100, 100] };
   const half = sp ? sp.range / 2 : 170;
   const range = o.free ? null : (o.range || [-half, half]);
   const kp = sp ? Math.max(DEFAULTS.servoKp, tmax / 0.15) : DEFAULTS.servoKp;
@@ -68,7 +69,7 @@ export function buildMJCF(doc, opts = {}) {
     const mem = shaftMembers(doc, s);
     driven.set(s, mem);
     for (let k = 1; k < mem.length; k++) union(mem[0].id, mem[k].id);
-    if (!mem.length) warnings.push({ level: 'info', text: `Il servo ${s.model} non muove niente: metti una trave o un blocco sul suo albero.`, ids: [s.id] });
+    if (!mem.length) warnings.push({ level: 'info', text: isServo(s) && servoSpec(s)?.spin ? `Il motore ${s.model} non muove niente: metti una ruota sul suo albero.` : `Il servo ${s.model} non muove niente: metti una trave o un blocco sul suo albero.`, ids: [s.id] });
   }
 
   // everything that can move lies in upright planes
@@ -99,7 +100,7 @@ export function buildMJCF(doc, opts = {}) {
     if (!mem.length) continue;
     const n = fam(s);
     const ok = link(s.id, mem[0].id, { id: s.id, kind: 'servo', obj: s, pos: poses.get(s.id).pos, axis: vscale(NVEC[n], -(s.dir || 1)), name: `servo${s.id}_j` });
-    if (!ok) warnings.push({ level: 'warn', text: `Il servo ${s.model} è incollato al pezzo che dovrebbe muovere: allontanali o togli la colla dal blocco.`, ids: [s.id] });
+    if (!ok) warnings.push({ level: 'warn', text: `${motorName(s)} è incollato al pezzo che dovrebbe muovere: allontanali o togli la colla dal blocco.`, ids: [s.id] });
   }
 
   // ---- spanning forest, grounded first -------------------------------------
@@ -134,7 +135,9 @@ export function buildMJCF(doc, opts = {}) {
     freeRoots.push(c);
     bfs(c);
   }
-  const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy)); // crates and balls are meant to be loose
+  // crates and balls are meant to be loose, and so is whatever stands on wheels
+  const rolls = (c) => members.get(c).some((p) => p.wheel) || (children.get(c) || []).some(rolls);
+  const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy) && !rolls(c));
   if (adrift.length) warnings.push({ level: 'warn', text: `${adrift.length === 1 ? 'Un pezzo non è fissato' : adrift.length + ' pezzi non sono fissati'} alla base: ${adrift.length === 1 ? 'cadrà' : 'cadranno'}.`, ids: adrift.map((c) => members.get(c)[0].id) });
 
   const bodyName = (id) => `part${id}`;
@@ -238,6 +241,7 @@ export function buildMJCF(doc, opts = {}) {
     if (isBlock(part)) {
       const h = part.s.map((n) => (n * P) / 2 - 0.05), c = part.s.map((n) => ((n - 1) * P) / 2);
       if (part.toy === 'ball') return `<geom name="geom${part.id}" type="sphere" size="${fm([h[0]])}" pos="${fm(c)}" mass="${f(part.mass / 1000)}" condim="6" friction="1 0.002 0.0003" contype="1" conaffinity="65535"/>`;
+      if (part.wheel) { const k = wheelAxis(part), r = Math.max(...h); return `<geom name="geom${part.id}" type="cylinder" size="${fm([r, 3.6])}" pos="${fm(c)}" zaxis="${[0, 1, 2].map((i) => +(i === k)).join(' ')}" density="900" condim="4" friction="1.1 0.003 0.0001" contype="1" conaffinity="65535"/>`; }
       return `<geom name="geom${part.id}" type="box" size="${fm(h)}" pos="${fm(c)}" ${part.mass > 0 ? `mass="${f(part.mass / 1000)}"` : `density="${DEFAULTS.blockDensity}"`} contype="1" conaffinity="65535"/>`;
     }
     if (isServo(part)) {
@@ -275,9 +279,13 @@ export function buildMJCF(doc, opts = {}) {
       const sv = j.kind === 'servo' ? servoParams(j.obj) : null;
       const range = sv ? sv.range : j.obj.free ? null : (j.obj.range || [-170, 170]);
       const lim = range ? ` range="${f(rad(range[0] - (sv && isServo(j.obj) ? 3 : 0)), rad(range[1] + (sv && isServo(j.obj) ? 3 : 0)))}"` : '';
-      out.push(`${indent(depth + 1)}<joint name="${j.name}" type="hinge" pos="${fm(localPt(pose, j.pos))}" axis="${f(...localDir(pose, vscale(j.axis, linkTo.sign)))}"${lim} damping="${DEFAULTS.jointDamping}" armature="${f(sv ? sv.armature : DEFAULTS.armature)}"/>`);
+      out.push(`${indent(depth + 1)}<joint name="${j.name}" type="hinge" pos="${fm(localPt(pose, j.pos))}" axis="${f(...localDir(pose, vscale(j.axis, linkTo.sign)))}"${lim} damping="${DEFAULTS.jointDamping}" armature="${f(sv ? sv.armature : DEFAULTS.armature)}"${sv?.spin ? ` frictionloss="${f(sv.tmax * 0.05)}"` : ''}/>`);
       (meta.pins[j.id] ||= []).push(j.name);
-      if (sv && !meta.servos[j.id]) {
+      if (sv?.spin && !meta.servos[j.id]) {
+        // a DC motor: full torque when stalled, none left at top speed; it brakes when it is not driven
+        actuatorXml.push(`<velocity name="servo${j.id}" joint="${j.name}" kv="${f(sv.tmax / sv.spin)}" ctrlrange="${f(-sv.spin, sv.spin)}" forcerange="${f(-sv.tmax, sv.tmax)}"/>`);
+        meta.servos[j.id] = { actuator: `servo${j.id}`, joint: j.name, spin: sv.spin };
+      } else if (sv && !meta.servos[j.id]) {
         actuatorXml.push(`<position name="servo${j.id}" joint="${j.name}" kp="${f(sv.kp)}" dampratio="1" ctrlrange="-3.1416 3.1416" forcerange="${f(-sv.tmax, sv.tmax)}"/>`);
         meta.servos[j.id] = { actuator: `servo${j.id}`, joint: j.name, speed: sv.speed };
       }
@@ -316,7 +324,7 @@ export function buildMJCF(doc, opts = {}) {
   </default>
   <worldbody>
     <geom name="floor" type="plane" pos="0 0 ${f(mm(FLOOR.z))}" size="1 1 0.01" contype="1" conaffinity="65535"/>
-${doc.parts.some((p) => p.toy) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
+${doc.parts.some((p) => p.toy || p.wheel) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
 ${extras.get(G).map((x) => '    ' + x).join('\n')}
 ${out.join('\n')}
   </worldbody>

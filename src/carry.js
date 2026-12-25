@@ -5,7 +5,7 @@
 // Once you have turned it, it stays the way you want it and sticks however it lies.
 import {
   P, FLOOR, AXIS_INDEX, fam, isBeam, isBlock, isServo, toWorld, NVEC, SERVO_MODELS, servoSpec, holePos, holeWorld, holeIndexAt, holeAt, shiftItem,
-  docBounds, solidBox, cellBox, boxesOverlap, pinMembers, shaftMembers, glueLinks, contact, wheelWorld, rad,
+  docBounds, solidBox, digs, cellBox, boxesOverlap, pinMembers, shaftMembers, glueLinks, contact, wheelWorld, rad, wheelAt,
 } from './model.js';
 import { carriedBy, cloneItems, rotateItems, withDependents, xfShift } from './ops.js';
 
@@ -22,7 +22,7 @@ const NEARBY = (() => {
   return out.map((d) => ({ d: d.map((v) => v * P), far: Math.hypot(...d) })).sort((a, b) => a.far - b.far);
 })();
 
-export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast }) {
+export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast, liftOnWheels }) {
   let C = null;
   const keep = () => { C.orig = C.items.map((o) => JSON.stringify(o)); };
   const restore = () => C.items.forEach((o, k) => { for (const q of Object.keys(o)) delete o[q]; Object.assign(o, JSON.parse(C.orig[k])); });
@@ -58,7 +58,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       main = items.find((o) => o.id === made[at < 0 ? 0 : order.indexOf(id)]) || items[0];
     }
     const set = new Set(items), ids = new Set(items.map((o) => o.id));
-    const kind = !doc.parts.includes(main) ? 'wheel' : whole && items.filter((o) => doc.parts.includes(o)).length > 1 ? 'group' : isBeam(main) ? 'beam' : isServo(main) ? 'servo' : 'group';
+    const kind = !doc.parts.includes(main) ? 'wheel' : whole && items.filter((o) => doc.parts.includes(o)).length > 1 ? 'group' : isBeam(main) ? 'beam' : isServo(main) ? 'servo' : main.wheel ? 'rim' : 'group';
     C = {
       main, items, ids, kind, copy, whole, own: false, bad: false, link: null, key: '', socket: null, onto: null, spun: null,
       parts: items.filter((o) => doc.parts.includes(o)), wheels: items.filter((o) => doc.pulleys.includes(o) || doc.winches.includes(o)),
@@ -120,6 +120,12 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       if (h.sgn < 0) o.dir = -1; else delete o.dir;
       return;
     }
+    if (C.kind === 'rim') { // the hub on the shaft, or on a plain hole
+      const size = Math.max(...o.s), to = (l) => { const w = wheelAt(h.n, h.x, h.z, l, size); o.c = w.c; o.s = w.s; };
+      to(L);
+      if (h.t === 'shaft') { const b = solidBox(o); if (S.doc.parts.some((p) => !C.ids.has(p.id) && !isBeam(p) && boxesOverlap(b, solidBox(p)))) to(L + h.sgn); }
+      return;
+    }
     tag(o, h.n); o.layer = L;
     o.x = r6(h.x - C.gi * P * Math.cos(rad(o.angle))); o.z = r6(h.z - C.gi * P * Math.sin(rad(o.angle)));
     C.wheels.forEach((w, k) => { const q = holePos(o, Math.max(0, C.wheelHole[k])); tag(w, h.n); w.x = q.x; w.z = q.z; w.layer = L + h.sgn; if (h.sgn < 0) w.dir = -1; else delete w.dir; });
@@ -128,6 +134,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   // have turned it yourself; the ground never does: what stands stays standing.
   function seats(h) {
     if (!h || C.kind === 'group') return false;
+    if (C.kind === 'rim') return h.t === 'shaft' || h.t === 'hole';
     if (C.kind === 'wheel' || (!C.own && h.t !== 'floor')) return true;
     return h.n === fam(C.main) && (C.kind === 'beam' || h.sgn === (C.main.dir || 1));
   }
@@ -135,7 +142,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   function update(sx, sy) {
     if (!C) return;
     const s = view.pickSurface(sx, sy);
-    const h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group', sides: C.kind !== 'wheel' });
+    const h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group' || C.kind === 'rim', sides: C.kind !== 'wheel' && C.kind !== 'rim' });
     const key = JSON.stringify([h && [h.n, h.x, h.z, h.layer, h.sgn, h.t], h && !C.own ? 0 : s.point ? [snapP(s.point.x), snapP(s.point.y), snapP(s.point.z), s.id, Math.round(s.normal.x), Math.round(s.normal.y), Math.round(s.normal.z)] : [s.ray.direction, s.ray.origin].flatMap((v) => v.toArray().map((q) => Math.round(q * 40)))]);
     if (key === C.key) return;
     C.key = key; C.socket = null; C.onto = h ? h.part || h.servo || null : S.doc.parts.find((p) => p.id === s.id) || null;
@@ -171,7 +178,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   // point at. Solid things push each other aside, they do not say no.
   function makeRoom() {
     const hit = scan();
-    if (C.kind === 'wheel' || C.socket?.t === 'shaft' || !hit()) return;
+    if (C.kind === 'wheel' || C.socket?.t === 'shaft' || (C.kind === 'rim' && C.socket) || !hit()) return;
     const onto = C.onto && !C.ids.has(C.onto.id) ? C.onto : null, big = C.parts.length > 8;
     let at = [0, 0, 0], best = null;
     for (const { d, far } of NEARBY) {
@@ -193,12 +200,13 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   // Does it fit here, and what will it stick to? C.link = {a, to, how, p, k}
   function assess() {
     const h = C.socket;
-    C.bad = scan()() || (C.kind === 'wheel' && !h);
+    C.bad = scan(C.kind === 'rim' && !!h)() || (C.kind === 'wheel' && !h);
     C.link = null;
     if (C.bad) return;
     if (C.kind === 'wheel') { C.link = { how: 'mount', to: h.part || 'G' }; return; }
     if (C.kind === 'servo' && shaftMembers(S.doc, C.main).some((p) => !C.ids.has(p.id))) { C.link = { how: 'shaft', to: shaftMembers(S.doc, C.main).find((p) => !C.ids.has(p.id)) }; return; }
     if (h?.t === 'shaft') { C.link = { how: 'shaft', to: h.servo }; return; }
+    if (h && C.kind === 'rim') { C.link = { how: 'axle', to: h.part }; return; }
     const mine = C.kind === 'servo' ? [C.main] : C.parts, others = S.doc.parts.filter((p) => !C.ids.has(p.id));
     const find = (to) => { for (const a of mine) { const c = contact(a, to); if (c) return { a, to, how: 'touch', ...c }; } return null; };
     if (C.onto && !C.ids.has(C.onto.id)) C.link = find(C.onto);
@@ -207,7 +215,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   }
 
   // Everything that is not in your hand, ready to be asked "is what I hold inside something?"
-  function scan() {
+  function scan(sinks = false) { // sinks: a wheel may go below the ground, the machine will rise
     const others = S.doc.parts.filter((p) => !C.ids.has(p.id)), boxes = others.filter((p) => !isBeam(p)).map(solidBox);
     const holes = others.filter(isBeam).flatMap((q) => Array.from({ length: q.holes }, (_, i) => holeWorld(q, i)));
     const inBox = (w, b) => ['x', 'y', 'z'].every((q, k) => w[q] > b.min[k] + 0.5 && w[q] < b.max[k] - 0.5);
@@ -218,7 +226,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
         return false;
       }
       const b = solidBox(p);
-      return b.min[2] < FLOOR.z - 0.5 || boxes.some((q) => boxesOverlap(b, q)) || holes.some((w) => inBox(w, b));
+      return (!sinks && b.min[2] < FLOOR.z - digs(p)) || boxes.some((q) => boxesOverlap(b, q)) || holes.some((w) => inBox(w, b));
     });
   }
 
@@ -347,9 +355,13 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       else if (h?.t === 'floor' && kind === 'beam' && main.layer === 1) { if (!S.doc.pins.some((p) => holds(p, main, null))) { const q = holePos(main, C.gi); ensurePin('z', q.x, q.z, 0, 1, 'weld'); } }
       else if (!C.whole) stick(link.a, 'G');
     }
+    if (link?.how === 'axle') ensurePin(h.n, h.x, h.z, Math.min(h.layer, h.layer + h.sgn), Math.max(h.layer, h.layer + h.sgn), 'hinge');
     dropPins();
+    const up = kind === 'rim' && h ? liftOnWheels(main) : true;
+    if (!up) toast('Questa macchina è attaccata a un pezzo della sfida e non può alzarsi sulle ruote.');
     finish();
     commit();
+    if (up.d) view.glideFrom(up.ids, [0, 0, up.d]);
     return out;
   }
   function finish() { for (const id of C.ids) view.setHighlight(id, false); C = null; S.carry = null; view.skip = null; view.setGlide(null); }

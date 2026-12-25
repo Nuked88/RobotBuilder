@@ -337,10 +337,10 @@ section[hidden] + .whenempty { display: block; }
 #wItems button { padding: 4px; display: grid; justify-items: center; align-content: start; gap: 2px; font-size: 13px; font-weight: 500; line-height: 1.15; background: #434b57; }
 #wItems button:hover, #wItems button:focus-visible { background: #3f6fb8; }
 #wItems img { width: 52px; height: 52px; }
-#wCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 12px 0; }
-#wCards button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-content: start; text-align: left; padding: 12px 14px; font-weight: 500; font-size: 14px; line-height: 1.35; background: #434b57; }
-#wCards button:hover, #wCards button:focus-visible { background: #3f6fb8; }
-#wCards b { font-size: 17px; } #wCards em { font-style: normal; font-size: 13px; color: #ffd24a; align-self: center; } #wCards span, #wCards small { grid-column: 1 / -1; } #wCards small { font-size: 13px; color: #cdd4de; } #wCards .won small { color: #8df59a; }
+.wcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 12px 0; }
+.wcards button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-content: start; text-align: left; padding: 12px 14px; font-weight: 500; font-size: 14px; line-height: 1.35; background: #434b57; }
+.wcards button:hover, .wcards button:focus-visible { background: #3f6fb8; }
+.wcards b { font-size: 17px; } .wcards em { font-style: normal; font-size: 13px; color: #ffd24a; align-self: center; } .wcards span, .wcards small { grid-column: 1 / -1; } .wcards small { font-size: 13px; color: #cdd4de; } .wcards .won small { color: #8df59a; }
 #wItems .pf { grid-template-columns: 1fr 1fr; } #wItems .pf button { justify-items: start; text-align: left; padding: 8px 10px; } #wItems .pf small { color: #cdd4de; font-size: 13px; }
 .inworld .toast { top: 70px; bottom: auto; }
 @media (max-width: 720px) { .whelp, #wItems { grid-template-columns: 1fr; } .ws { width: 11vw; height: 11vw; } .wkeys { display: none; } }
@@ -361,3 +361,17 @@ section[hidden] + .whenempty { display: block; }
 .wedit .swatches button { min-height: 0 !important; }
 .world[data-state="edit"] .whud { visibility: hidden; }
 .waim small { display: block; font-size: 13px; font-weight: 500; text-align: center; }
+
+/* building with a guide, and driving */
+.warrow { position: absolute; left: 0; top: 0; width: 54px; height: 54px; } .warrow[hidden] { display: none; }
+.warrow svg { width: 100%; height: 100%; fill: #ffd24a; stroke: #11151b; stroke-width: 1.4; stroke-linejoin: round; animation: wnudge .8s ease-in-out infinite alternate; }
+@keyframes wnudge { to { transform: translateX(7px); } }
+@media (prefers-reduced-motion: reduce) { .warrow svg { animation: none; } }
+.ws.step { margin-right: 10px; background: rgb(47 180 255 / .45); outline-color: #2fb4ff; }
+.world[data-ride] :is(.cross, .waim), .world[data-run] .wkeys { visibility: hidden; }
+.wbtns .big { display: grid; gap: 2px; align-content: center; min-height: 72px; background: #35588f; border-color: #7ea0d6 #1c3258 #1c3258 #7ea0d6; }
+.wbtns b { font-size: 18px; } .wbtns .go b { font-size: 21px; } .wbtns small { display: block; font-weight: 500; font-size: 14px; }
+.wmore summary { cursor: pointer; pointer-events: auto; min-height: 40px; display: flex; align-items: center; justify-content: center; font-weight: 600; text-shadow: 0 1px 2px #000; }
+.wmore summary::after { content: '▾'; margin-left: 8px; } .wmore[open] summary::after { content: '▴'; }
+.wmore .wsens { margin-top: 12px; }
+.wmenu { gap: 12px; }
