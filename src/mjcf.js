@@ -328,9 +328,11 @@ export function buildMJCF(doc, opts = {}) {
 
   const ramps = doc.parts.filter((p) => p.ramp);
   const g = doc.settings?.gravity === false ? '0 0 0' : '0 0 -9.81';
+  // Loose things that lie still are left out of the sums until something touches them: a playground
+  // full of crates costs a fifth of what it would.
   const xml = `<mujoco model="robotbuilder">
   <compiler angle="radian" autolimits="true"/>
-  <option timestep="0.0005" integrator="implicitfast" gravity="${g}"/>
+  <option timestep="0.0005" integrator="implicitfast" gravity="${g}">${doc.parts.some((p) => p.toy) ? '<flag sleep="enable"/>' : ''}</option>
   <size memory="40M"/>
   <default>
     <joint solreflimit="0.002 1" solimplimit="0.99 0.999 0.001"/>

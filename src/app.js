@@ -100,8 +100,9 @@ function toast(msg) {
   const t = $('toast');
   t.textContent = msg;
   t.hidden = false;
+  t.style.animation = 'none'; void t.offsetWidth; t.style.animation = ''; // comes in again even if one was there
   clearTimeout(toastT);
-  toastT = setTimeout(() => (t.hidden = true), 2600);
+  toastT = setTimeout(() => (t.hidden = true), Math.max(2600, 1400 + msg.length * 55)); // long enough to be read
 }
 
 // ------------------------------------------------------------------ undo / commit
@@ -699,7 +700,7 @@ function updateGhost(sx, sy) {
       ring(h);
       if (ghostServo(cand)) S.servoCand = cand;
       const sp = SERVO_MODELS[cand.model], top = toWorld(cand.n || 'y', cand.x, cand.z, cand.layer + (cand.dir || 1));
-      ghostLabels.push({ text: `${sp.name} · ${fmt(sp.kgcm, 1)} kg·cm`, pos: [top.x, top.y, top.z], cls: 'ghost' });
+      if (!S.world) ghostLabels.push({ text: `${sp.name} · ${fmt(sp.kgcm, 1)} kg·cm`, pos: [top.x, top.y, top.z], cls: 'ghost' });
     }
   } else if (tool === 'string') {
     const h = hoverTarget(sx, sy, { wheels: true, guides: true, shafts: false });
@@ -3053,6 +3054,7 @@ let last = performance.now();
 let labelT = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
+  view.adapt(now - last, S.world?.state === 'play');
   last = now;
   if (S.tour) tourTick(now);
   if (S.mode === 'run' && S.sim) {

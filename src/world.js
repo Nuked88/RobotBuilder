@@ -24,6 +24,7 @@ const LS = 'robotbuilder.world.v1';
 const BODY = { r: 4.6, h: 27, eye: 24 }; // the player, in mm: about three holes tall
 const COLOR_NAME = { '#c9ced6': 'grigio', '#d8342c': 'rosso', '#f2b51c': 'giallo', '#2a6fdb': 'blu', '#3c9a4a': 'verde', '#ee7a1a': 'arancio', '#8a4fd0': 'viola', '#2b2f36': 'nero' };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const short = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // an angle, the short way round
 
 // ------------------------------------------------------------------ things you can hold
 const block = (color) => ({ key: 'block:' + color, tool: 'block', color, name: `Blocco ${COLOR_NAME[color] || ''}`.trim(), tip: 'Clic lo posa, tenendo premuto lo allunghi', act: 'posa, tieni premuto per allungare' });
@@ -64,7 +65,7 @@ export function createWorld(api) {
   const w = {
     on: false, state: 'menu', slot: 0, step: null, motor: 0, free: false,
     pos: new THREE.Vector3(0, -170, FLOOR.z), vel: new THREE.Vector3(), yaw: 0, pitch: 0, eye: BODY.eye,
-    ground: false, fly: false, sprint: false, keys: new Set(), bob: 0, walked: 0,
+    ground: false, fly: false, sprint: false, keys: new Set(), bob: 0, dip: 0, walked: 0,
   };
   let env = null, aim = null, lastAim = null, lastSpace = 0, lastW = 0, press = null, breaking = 0, ghostT = 0, swing = 0, placed = 0, turned = false, spunOne = false, ownUnlock = false;
   let spin = null, spun = null, newFrom = 0; // R held down; the piece being turned where it stands; first id of what is being placed
@@ -77,18 +78,37 @@ export function createWorld(api) {
   // ---------------------------------------------------------------- sounds, made on the spot
   let ac = null;
   const noise = createNoise(() => ac);
+  let grit = null, out = null;
+  // tones: [from Hz, to Hz, seconds, loudness, wave]; hits: [loudness, seconds, low-pass Hz], a dab of noise
+  const TONES = {
+    place: [[190, 95, 0.09, 0.2, 'triangle']], pick: [[520, 760, 0.07, 0.05, 'sine']], pop: [[300, 900, 0.1, 0.08, 'sine']], done: [[660, 990, 0.24, 0.07, 'triangle']],
+    stick: [[240, 130, 0.1, 0.2, 'triangle'], [620, 930, 0.12, 0.05, 'sine']], turn: [[380, 460, 0.045, 0.07, 'triangle']], ice: [[1500, 2300, 0.2, 0.05, 'sine']],
+    slow: [[520, 170, 0.3, 0.07, 'sine']], fast: [[170, 520, 0.2, 0.07, 'sine']], no: [[170, 120, 0.11, 0.12, 'triangle']], undo: [[540, 300, 0.09, 0.07, 'sine']], click: [[640, 560, 0.035, 0.05, 'triangle']],
+    break: [[150, 60, 0.12, 0.14, 'triangle']], step: [], land: [[95, 55, 0.09, 0.16, 'sine']],
+  };
+  const HITS = { place: [0.3, 0.05, 2600], stick: [0.3, 0.05, 2600], break: [0.42, 0.13, 1500], step: [0.05, 0.07, 900], land: [0.16, 0.11, 700] };
   function sound(kind, late = 0, note = 0) {
     if (!opt.sound) return;
     try {
       ac ||= new AudioContext();
-      const t = ac.currentTime + late, g = ac.createGain();
-      g.connect(ac.destination);
-      const [f0, f1, dur, vol, type] = { place: [230, 120, 0.09, 0.16, 'square'], pick: [520, 760, 0.07, 0.05, 'sine'], pop: [300, 900, 0.1, 0.09, 'sine'], done: [660, 990, 0.24, 0.07, 'triangle'], stick: [180, 620, 0.16, 0.11, 'triangle'], turn: [380, 460, 0.045, 0.06, 'triangle'], ice: [1500, 2300, 0.2, 0.05, 'sine'], slow: [520, 170, 0.3, 0.07, 'sine'], fast: [170, 520, 0.2, 0.07, 'sine'], note: [note, note * 1.005, 0.32, 0.09, 'triangle'] }[kind] || [160, 60, 0.14, 0.2, 'sawtooth'];
-      const o = ac.createOscillator();
-      o.type = type;
-      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
-      g.gain.setValueAtTime(vol * 0.5, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
-      o.connect(g); o.start(t); o.stop(t + dur);
+      if (ac.state === 'suspended') ac.resume();
+      if (!out) { out = ac.createDynamicsCompressor(); out.connect(ac.destination); }
+      // the same noise twice is never quite the same
+      const t = ac.currentTime + late, vary = note ? 1 : 0.94 + Math.random() * 0.12;
+      for (const [f0, f1, dur, vol, type] of note ? [[note, note * 1.005, 0.32, 0.09, 'triangle']] : TONES[kind] || TONES.no) {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f0 * vary, t); o.frequency.exponentialRampToValueAtTime(f1 * vary, t + dur);
+        g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + dur);
+      }
+      if (!note && HITS[kind]) {
+        if (!grit) { grit = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate); const d = grit.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+        const [vol, dur, cut] = HITS[kind], b = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+        b.buffer = grit; b.playbackRate.value = vary; f.type = 'lowpass'; f.frequency.value = cut * vary;
+        g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+        b.connect(f); f.connect(g); g.connect(out); b.start(t, Math.random() * 0.05, dur);
+      }
     } catch { /* no audio here */ }
   }
 
@@ -130,7 +150,7 @@ export function createWorld(api) {
   function locked(o) {
     if (!o?.fixed) return false;
     api.toast('Questo fa parte della sfida: costruisci la tua macchina attorno.');
-    sound('break');
+    sound('no');
     return true;
   }
 
@@ -189,6 +209,18 @@ export function createWorld(api) {
     g.userData.size = size;
     return g;
   }
+  // The box around a model once it is turned by `turn`, from its actual corners.
+  function spread(m, turn = new THREE.Matrix4()) {
+    const b = new THREE.Box3(), v = new THREE.Vector3(), M = new THREE.Matrix4();
+    m.updateMatrixWorld(true);
+    m.traverse((q) => {
+      const a = q.isMesh && !q.isInstancedMesh && q.visible && q.geometry.attributes.position;
+      if (!a) return;
+      M.multiplyMatrices(turn, q.matrixWorld);
+      for (let i = 0, d = Math.max(1, Math.floor(a.count / 1500)); i < a.count; i += d) b.expandByPoint(v.fromBufferAttribute(a, i).applyMatrix4(M));
+    });
+    return b;
+  }
   const lights = () => { const h = new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.4), d = new THREE.DirectionalLight(0xffffff, 1.8); h.position.set(0, 0, 1); d.position.set(-2, -3, 4); return [h, d]; };
   const icons = new Map();
   function makeIcons() {
@@ -197,28 +229,33 @@ export function createWorld(api) {
     r.setSize(96, 96);
     const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-0.62, 0.62, 0.62, -0.62, -20, 20);
     sc.add(...lights());
-    cam.up.set(0, 0, 1); cam.position.set(-0.75, -1, 0.72); cam.lookAt(0, 0, 0);
+    cam.up.set(0, 0, 1); cam.position.set(-0.75, -1, 0.72); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
     for (const it of ITEMS.values()) {
-      const m = itemModel(it);
-      m.scale.setScalar(1 / m.userData.size);
+      const m = itemModel(it), g = new THREE.Group(), view2 = new THREE.Matrix4().extractRotation(cam.matrixWorldInverse);
       if (it.tool === 'beam') m.rotation.y = -0.35;
-      sc.add(m); r.render(sc, cam); sc.remove(m);
+      // as large as fits its square, measured on the model as the camera sees it
+      const b = spread(m, view2), k = (0.56 * (it.rim ? 0.62 + it.rim * 0.055 : 1)) / Math.max(b.max.x - b.min.x, b.max.y - b.min.y) * 2;
+      m.position.sub(b.getCenter(new THREE.Vector3()).applyMatrix4(view2.clone().invert()));
+      g.add(m); g.scale.setScalar(k);
+      sc.add(g); r.render(sc, cam); sc.remove(g);
       icons.set(it.key, r.domElement.toDataURL());
     }
     r.dispose(); r.forceContextLoss();
   }
   // the hand has a scene of its own, drawn last so it never sinks into a wall
-  const hand = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 1, 0.1, 100), held: null };
+  const hand = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 1, 0.1, 100), held: null, key: '', up: 1, sx: 0, sy: 0 };
   hand.scene.add(...lights());
   hand.camera.up.set(0, 0, 1); hand.camera.lookAt(0, 1, 0);
   function holdItem() {
     if (hand.held) hand.scene.remove(hand.held);
     hand.held = null;
     if (running()) return;
-    const m = itemModel(item()), g = new THREE.Group();
-    m.scale.setScalar(1.7 / m.userData.size);
-    m.rotation.z = -0.5;
-    g.add(m); hand.scene.add(g); hand.held = g;
+    const it = item(), m = itemModel(it), g = new THREE.Group(), n = new THREE.Group(), b = spread(m), s = b.getSize(new THREE.Vector3());
+    m.position.sub(b.getCenter(new THREE.Vector3()));
+    n.add(m); n.scale.setScalar(2.1 / Math.max(s.length() * 0.75, s.x, s.z));
+    n.rotation.z = -0.5;
+    g.add(n); hand.scene.add(g); hand.held = g;
+    if (hand.key !== it.key) { hand.key = it.key; hand.up = 0; }
   }
 
   // ---------------------------------------------------------------- the player and what stops it
@@ -292,7 +329,7 @@ export function createWorld(api) {
       }
     }
     // up and down
-    const d = w.vel.z * dt;
+    const d = w.vel.z * dt, fall = w.vel.z, air = !w.ground;
     p.z += d;
     w.ground = false;
     if (free && stuck(p, list)) {
@@ -303,6 +340,7 @@ export function createWorld(api) {
         p.z = Math.min(p.z - d, top + 0.001);
         if (stuck(p, list)) p.z -= d;
         w.ground = true;
+        if (air && fall < -70) { w.dip = Math.min(5, -fall * 0.022); sound('land'); }
         if (w.fly && sneak) w.fly = false;
       } else p.z -= d;
       w.vel.z = 0;
@@ -310,13 +348,15 @@ export function createWorld(api) {
     p.x = clamp(p.x, WORLD_EDGE.x0, WORLD_EDGE.x1); p.y = clamp(p.y, WORLD_EDGE.y0, WORLD_EDGE.y1); p.z = Math.min(p.z, 620);
     const run = Math.hypot(p.x - was.x, p.y - was.y);
     w.walked += run;
-    if (w.ground) w.bob += run * 0.075;
+    if (w.ground) { const b = w.bob; w.bob += run * 0.075; if (!sneak && Math.floor(b / Math.PI) !== Math.floor(w.bob / Math.PI)) sound('step'); }
+    else w.bob += (Math.round(w.bob / Math.PI) * Math.PI - w.bob) * (1 - Math.exp(-dt * 8));
+    w.dip *= Math.exp(-dt * 11);
     // the eye glides over steps instead of jerking
     w.eye += (p.z - was.z > 0 && p.z - was.z < P + 1 && w.ground ? -(p.z - was.z) : 0);
     w.eye += (BODY.eye - (sneak && !w.fly ? 4 : 0) - w.eye) * (1 - Math.exp(-dt * 13));
   }
   function placeCamera() {
-    const cam = view.camera, cp = Math.cos(w.pitch), b = Math.sin(w.bob) * 0.5;
+    const cam = view.camera, cp = Math.cos(w.pitch), b = Math.sin(w.bob) * 0.5 - w.dip;
     cam.position.set(w.pos.x, w.pos.y, w.pos.z + w.eye + b);
     cam.lookAt(cam.position.x + Math.sin(w.yaw) * cp, cam.position.y + Math.cos(w.yaw) * cp, cam.position.z + Math.sin(w.pitch));
     cam.updateMatrixWorld();
@@ -325,9 +365,11 @@ export function createWorld(api) {
   function goHome(box) {
     const h = game.now?.home, b = box?.min ? box : docBounds(S.doc);
     if (h && !box?.min) { w.vel.set(0, 0, 0); w.fly = false; w.pos.set(...h.from, FLOOR.z); w.pos.z = Math.max(FLOOR.z, floorZ(w.pos)); unstick(); face(h.look); return; }
-    const c = b ? [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2) : [0, -40, 30];
-    const size = b ? Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], game.now ? 170 : 60) : 190;
-    w.pos.set(clamp(c[0] - size * 0.35, WORLD_EDGE.x0 + 20, WORLD_EDGE.x1 - 20), Math.max((b ? b.min[1] : -60) - size * 0.85 - 25, WORLD_EDGE.y0 + 20), FLOOR.z);
+    // an empty meadow: near enough to see what you are about to place, looking at the grass
+    if (!b) { w.pos.set(0, -190, FLOOR.z); w.vel.set(0, 0, 0); w.fly = false; face([0, -92, FLOOR.z]); return; }
+    const c = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2);
+    const size = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], game.now ? 170 : 60);
+    w.pos.set(clamp(c[0] - size * 0.35, WORLD_EDGE.x0 + 20, WORLD_EDGE.x1 - 20), Math.max(b.min[1] - size * 0.85 - 25, WORLD_EDGE.y0 + 20), FLOOR.z);
     w.vel.set(0, 0, 0); w.fly = false;
     w.pos.z = Math.max(FLOOR.z, floorZ(w.pos));
     unstick();
@@ -339,13 +381,13 @@ export function createWorld(api) {
   }
 
   // ---------------------------------------------------------------- aiming
-  function lookAt() {
-    let hit = view.pickObject(cx(), cy());
+  function lookAt(x = cx(), y = cy()) {
+    let hit = view.pickObject(x, y);
     if (!running()) { // looking through a hole of a beam still means that beam
-      const h = api.hoverTarget(cx(), cy(), { shafts: false }), eye = view.camera.position;
+      const h = api.hoverTarget(x, y, { shafts: false }), eye = view.camera.position;
       if (h?.t === 'hole' && h.i >= 0 && hit?.id !== h.part.id) {
         const q = holeWorld(h.part, h.i), v = new THREE.Vector3(q.x, q.y, q.z), s = view.project(q);
-        if ((!hit?.point || hit.point.distanceTo(eye) > v.distanceTo(eye) + P * 0.3) && Math.hypot(s.x - cx(), s.y - cy()) < (2.6 * view.size.h) / (1.45 * v.distanceTo(eye)) + 6) hit = { id: h.part.id, kind: 'part', point: v };
+        if ((!hit?.point || hit.point.distanceTo(eye) > v.distanceTo(eye) + P * 0.3) && Math.hypot(s.x - x, s.y - y) < (2.6 * view.size.h) / (1.45 * v.distanceTo(eye)) + 6) hit = { id: h.part.id, kind: 'part', point: v };
       }
     }
     if (!hit) return null;
@@ -356,7 +398,7 @@ export function createWorld(api) {
     if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : o.kind === 'elastic' ? 'Elastico' : 'Filo';
     const a = { ...hit, coll: f.coll, obj: o, name };
     if (f.coll === 'parts' && isBlock(o) && !onePiece(o) && !o.fixed && hit.point && !running()) {
-      const s = view.pickSurface(cx(), cy());
+      const s = view.pickSurface(x, y);
       if (s.id === o.id) a.cell = [s.point.x, s.point.y, s.point.z].map((v, k) => clamp(Math.round((v - [s.normal.x, s.normal.y, s.normal.z][k] * 2 - o.c[k]) / P), 0, o.s[k] - 1));
     }
     return a;
@@ -379,7 +421,7 @@ export function createWorld(api) {
   function showAim() {
     const label = (t, cls = '') => { const el = $('wAim'); if (el.textContent !== t) el.textContent = t; el.className = 'waim ' + cls; };
     if (ride.on) { aim = null; label(''); drawTip(); return; }
-    if (spin && performance.now() - spin.t > 160) label('Muovi il mouse: di lato gira, su e giù ribalta');
+    if (spin && performance.now() - spin.t > 160) label(turning() ? 'Muovi il mouse: di lato gira, su e giù ribalta' : 'Guarda un pezzo per girarlo');
     if (S.carry) {
       const c = S.carry, to = c.link?.to;
       aim = null; outline.visible = patch.visible = false;
@@ -442,7 +484,7 @@ export function createWorld(api) {
   function useDown() {
     if (running()) { if (S.drag) { letGo(); return; } grab(); return; }
     if (S.carry) { press = null; dropIt(); return; }
-    if (guide.target && (w.step || guideAim())) { press = null; if (guideAim()) placeNext(); else { sound('break'); api.toast('Il prossimo pezzo va sulla sagoma azzurra: guardala e clicca.'); } return; }
+    if (guide.target && (w.step || guideAim())) { press = null; if (guideAim()) placeNext(); else { sound('no'); api.toast('Il prossimo pezzo va sulla sagoma azzurra: guardala e clicca.'); } return; }
     const it = item(), n = count(), x = cx(), y = cy();
     newFrom = S.doc.nextId; spun = null;
     press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, n };
@@ -581,7 +623,7 @@ export function createWorld(api) {
   }
 
   const strung = () => api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.');
-  function nothingHere() { api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
+  function nothingHere() { sound('no'); api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
   // Carrying: a click takes, another leaves. Holding the button down and letting go works too.
   function take3d(copy = false) {
     const whole = shift();
@@ -600,7 +642,7 @@ export function createWorld(api) {
     api.carry.update(cx(), cy());
     const servo = S.carry.kind === 'servo' && S.carry.socket ? S.carry.main.angle : null;
     const r = api.carry.drop();
-    if (!r) { sound('break'); return; }
+    if (!r) { sound('no'); return; }
     if (r.link?.p) { burst({ x: r.link.p[0], y: r.link.p[1], z: r.link.p[2] }, '#63e06a', 9); sound('stick'); } else sound('place');
     for (const id of r.ids) if (r.ids.length < 12) view.pop(id);
     if (servo !== null && item().tool === 'servo') S.servoAngle = servo; // the next one starts the same way round
@@ -665,6 +707,12 @@ export function createWorld(api) {
     showAim();
   }
   // Middle button: hold the same thing you are looking at.
+  function undo(forward = false) {
+    if (running()) return;
+    const was = JSON.stringify(S.doc);
+    if (forward) api.redo(); else api.undo();
+    sound(JSON.stringify(S.doc) === was ? 'no' : 'undo'); useItem();
+  }
   function pickItem() {
     if (!aim || running()) return;
     const o = aim.obj;
@@ -701,7 +749,7 @@ export function createWorld(api) {
       if (!p) { api.toast(aim && aim.coll !== 'parts' ? 'Questo segue il pezzo su cui è montato: gira quello.' : 'Guarda un pezzo per girarlo, oppure prendilo con G.'); return; }
       if (locked(p)) return;
       const r = api.carry.spin(p.id, how, dir);
-      if (!r) { sound('break'); return; }
+      if (!r) { sound('no'); return; }
       spun = { id: p.id, yaw: w.yaw, pitch: w.pitch, pos: w.pos.clone() };
       if (!spin) { const e = extent(S.doc.parts.filter((q) => q.id === p.id)); cues.flash(r.k, e.at, e.r); }
       if (r.free) api.toast('Girato così non tocca più niente: prendilo con G e appoggialo dove vuoi.');
@@ -945,15 +993,15 @@ export function createWorld(api) {
   function prompts() {
     const it = item();
     if (ride.on) {
-      return ['Al volante', [...(ride.info.wheels.size ? [['W A S D', 'guida'], ['Shift', 'a tutta velocità']] : []), ['C', ride.inside ? 'guarda da fuori' : 'guarda da dentro'], ['Invio', 'ricomincia'], ['E', 'scendi'], ['P', 'torna a costruire']]];
+      return ['Al volante', [...(ride.info.wheels.size ? [['W A S D', 'guida']] : []), ...pulls(), ['E', 'scendi'], ['P', 'torna a costruire']]];
     }
     if (running()) {
       if (S.drag) return ['Lo tieni', [['L', 'lascia'], ['D', 'congelalo lì'], ['W', 'avvicina o allontana'], ['P', 'torna a costruire']]];
       const up = aim?.coll === 'parts' && !ride.refuse(aim.id), rolls = motors.some((m) => m.spin);
       const ks = motors.filter((m) => m.kind !== 'magnet' && (!m.spin || !rolls)).slice(0, up || rolls ? 2 : 3).map((m) => m.keys.filter(Boolean).map(letter).join(' ')).filter(Boolean);
       return [S.speed < 1 ? 'Prova al rallentatore' : 'Prova in corso', [
-        ...(up || rolls ? [['E', rolls ? 'sali e guida' : 'sali']] : []), ...pulls(), ...ks.map((k, i) => [k, i === ks.length - 1 ? (motors.length > 1 ? 'muovi i motori' : 'muovi il motore') : '']), ...(ks.length ? [['Shift', 'a tutta velocità']] : []),
-        ...(game.running ? [] : [['L', 'afferra'], ['D', aim && iced.has(aim.id) ? 'libera' : 'congela']]), ['X', S.speed < 1 ? 'velocità normale' : 'rallentatore'], ['Invio', 'ricomincia'], ['P', 'torna a costruire']]];
+        ...(up || rolls ? [['E', rolls ? 'sali e guida' : 'sali']] : []), ...pulls(), ...ks.map((k, i) => [k, i === ks.length - 1 ? (motors.length > 1 ? 'muovi i motori' : 'muovi il motore') : '']),
+        ...(game.running || !aim ? [] : [['L', 'afferra'], ['D', iced.has(aim.id) ? 'libera' : 'congela']]), ['P', 'torna a costruire']]];
     }
     const c = S.carry;
     if (c) {
@@ -971,10 +1019,17 @@ export function createWorld(api) {
     if (it.tool === 'servo' && S.hover) list.push(['R', 'giralo'], ['T', 'ribaltalo'], ...(aim ? [['D', 'rompi']] : []));
     else if (part) list.push(...(it.tool === 'select' ? [] : [['G', 'prendi']]), ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['D', 'rompi']);
     else if (aim) list.push(['F', 'impostazioni'], ['D', 'rompi']);
+    if (!list.length) list.push(['L', 'guarda un pezzo e prendilo']);
     return [it.name, list];
   }
-  let tipNow = '';
+  // The other keys are always there, out of the way, in the top right corner.
+  const corner = () => (ride.on ? [['Shift', 'veloce'], ['C', ride.inside ? 'da fuori' : 'da dentro'], ['X', S.speed < 1 ? 'normale' : 'rallenta'], ['Invio', 'ricomincia'], ['Esc', 'menu']]
+    : running() ? [['Shift', 'veloce'], ['X', S.speed < 1 ? 'normale' : 'rallenta'], ['Invio', 'ricomincia'], ['Esc', 'menu']]
+      : [['E', 'pezzi e garage'], ['P', 'prova'], ['V', 'copia'], ['Z', 'annulla'], ['Esc', 'menu']]);
+  let tipNow = '', cornerNow = '';
   function drawTip() {
+    const keys = corner().map(([k, t]) => `<span><b>${k}</b>${t}</span>`).join('');
+    if (keys !== cornerNow) $('wKeys').innerHTML = cornerNow = keys;
     const [name, list] = prompts(), key = JSON.stringify([name, list]);
     if (key === tipNow) return;
     tipNow = key;
@@ -1007,18 +1062,29 @@ export function createWorld(api) {
   function setState(s) {
     w.state = s; if (s !== 'play') $('wArrow').hidden = true;
     root.dataset.state = s;
-    $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans';
+    $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans'; $('wHelp').hidden = s !== 'help';
     spin = null; cues.clear();
     if (s !== 'play') { if (S.carry) stepBack(); if (S.drag) letGo(); w.keys.clear(); breaking = 0; if (S.blockDraft) S.blockDraft = null; useUp(); }
     if (s === 'menu') drawMenu();
   }
+  // Right after Esc the browser refuses the mouse for about a second: that is not a real refusal, so ask again.
+  let escaped = -1e9, locking = 0;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   async function lock() {
+    const turn = ++locking, patient = performance.now() - escaped < 2000;
     w.free = false;
-    try {
-      await canvas.requestPointerLock();
-      // older browsers return nothing: the outcome arrives with the event
-      if (!document.pointerLockElement) await new Promise((r) => setTimeout(r, 150));
-    } catch { /* refused */ }
+    for (;;) {
+      try {
+        await canvas.requestPointerLock();
+        // older browsers return nothing: the outcome arrives with the event
+        if (!document.pointerLockElement) await pause(150);
+      } catch { /* refused */ }
+      if (w.state !== 'play') { unlock(); return; }
+      if (turn !== locking) return;
+      if (document.pointerLockElement || !patient || performance.now() - escaped > 2800) break;
+      await pause(150);
+      if (turn !== locking || w.state !== 'play') return;
+    }
     if (!document.pointerLockElement) { w.free = true; api.toast('Il browser non blocca il mouse: trascina per guardarti attorno, clic breve per posare, destro per rompere.'); }
   }
   function play() { setState('play'); if (!running()) useItem(); drawBar(); drawTip(); lock(); }
@@ -1026,8 +1092,11 @@ export function createWorld(api) {
   document.addEventListener('pointerlockchange', () => {
     if (!w.on || document.pointerLockElement) return;
     if (ownUnlock) { ownUnlock = false; return; }
+    escaped = performance.now();
     if (w.state === 'play') setState('menu');
   });
+
+  root.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.target.closest('button, summary, input[type=checkbox]')) sound('click'); });
 
   // ---- settings of the piece you look at: the same fields as in the project view, beside the scene
   function openEdit() {
@@ -1053,14 +1122,15 @@ export function createWorld(api) {
     if (running()) return;
     if (S.carry) stepBack();
     setState('inv'); unlock();
-    const el = $('wItems');
-    el.innerHTML = '';
+    const el = $('wItems'), tell = (t = 'Un clic e ce l\'hai in mano. Con un numero da 1 a 9, mentre ci sei sopra, va in quel posto della barra.') => { $('wInvTip').textContent = t; };
+    el.innerHTML = ''; tell();
     for (const [title, list] of CATALOG) {
       const sec = document.createElement('section');
       sec.innerHTML = `<h3>${title}</h3><div></div>`;
       for (const it of list) {
         const b = document.createElement('button');
-        b.dataset.key = it.key; b.title = it.tip;
+        b.dataset.key = it.key;
+        b.onpointerenter = b.onfocus = () => tell(`${it.name}: ${it.tip[0].toLowerCase()}${it.tip.slice(1)}`); b.onpointerleave = b.onblur = () => tell();
         b.innerHTML = `<img alt="" src="${icons.get(it.key)}"><span>${it.name}</span>`;
         b.onclick = () => { take(it.key, w.slot); play(); };
         sec.lastChild.appendChild(b);
@@ -1177,9 +1247,10 @@ export function createWorld(api) {
     else if (b === 2) { if (!isDown) { breaking = 0; return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; breakIt(); breaking = performance.now() + 380; }
   }
   canvas.addEventListener('pointerdown', (e) => {
-    if (w.on && w.state === 'edit' && e.button === 0) { const hit = view.pickObject(e.offsetX, e.offsetY); if (hit) api.select(hit.id); else closeEdit(); return; }
+    if (w.on && w.state === 'edit' && e.button === 0) { const hit = lookAt(e.offsetX, e.offsetY); if (hit) api.select(hit.id); else closeEdit(); return; }
     if (!w.on || w.state !== 'play') return;
     if (w.free) { dragLook = { b: e.button, moved: 0 }; canvas.setPointerCapture(e.pointerId); return; }
+    if (!document.pointerLockElement) lock();
   });
   // mousedown, not pointerdown: a second button pressed while the first is held only shows up here
   canvas.addEventListener('mousedown', (e) => { if (!w.on || w.state !== 'play' || w.free) return; e.preventDefault(); if (document.pointerLockElement) button(e.button, true); });
@@ -1221,10 +1292,10 @@ export function createWorld(api) {
       else if (/^Digit[1-9]$/.test(c)) { const b = $('wItems').querySelector('button[data-key]:hover') || document.activeElement?.closest?.('button[data-key]'); if (b) take(b.dataset.key, +c[5] - 1); }
       return;
     }
-    if ((w.state === 'chal' || w.state === 'plans') && c === 'Escape') { setState('menu'); return; }
+    if (['chal', 'plans', 'help'].includes(w.state) && c === 'Escape') { setState('menu'); return; }
     if (w.state !== 'play') return;
     if (c === 'Escape') { setState('menu'); return; } // only seen when the mouse is not locked
-    if (e.ctrlKey || e.metaKey) { if (c === 'KeyZ' || c === 'KeyY') { e.preventDefault(); c === 'KeyY' || e.shiftKey ? api.redo() : api.undo(); useItem(); } return; }
+    if (e.ctrlKey || e.metaKey) { if (c === 'KeyZ' || c === 'KeyY') { e.preventDefault(); undo(c === 'KeyY' || e.shiftKey); } return; }
     if (['Space', 'Tab', 'Quote', 'Slash', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(c)) e.preventDefault();
     if (running() && byKey(c)) { const m = byKey(c); if (m.kind === 'magnet') { if (!e.repeat && !S.paused) flip(m); } else w.keys.add(c); return; }
     if (!e.repeat) {
@@ -1244,7 +1315,7 @@ export function createWorld(api) {
       else if (c === 'KeyF' && !ride.on) openEdit();
       else if (c === 'KeyG' && !running()) { if (S.carry) dropIt(); else take3d(); }
       else if (c === 'KeyV' && !running() && !S.carry) take3d(true);
-      else if (c === 'KeyZ' && !running()) { if (!stepBack()) { api.undo(); useItem(); } }
+      else if (c === 'KeyZ' && !running()) { if (!stepBack()) undo(); }
       else if (c === 'KeyK' && !running() && !S.carry) stow();
       else if (c === 'KeyC') goHome();
       else if (c === 'KeyM') { opt.sound = !opt.sound; save(); api.toast(opt.sound ? 'Suoni accesi.' : 'Suoni spenti.'); }
@@ -1268,7 +1339,7 @@ export function createWorld(api) {
     const first = fresh(), wins = CHALLENGES.filter((c) => game.best[c.id] !== undefined).length;
     $('wPlay').innerHTML = first ? '<b>Costruisci la tua prima macchina</b><small>Dieci pezzi, uno alla volta. Poi ci sali e la guidi</small>' : `<b>${w.walked > 0 ? 'Riprendi' : 'Entra nel mondo'}</b>`;
     $('wSfideN').textContent = wins ? `${wins} di ${CHALLENGES.length} vinte` : `${CHALLENGES.length} missioni da vincere`;
-    $('wPlansN').textContent = opt.guided ? 'Una macchina, pezzo per pezzo' : 'Novità: una macchina da guidare';
+    $('wPlansN').textContent = 'Macchinina, gru, catapulta, braccio';
   }
   function openPlans() {
     setState('plans'); unlock();
@@ -1288,10 +1359,11 @@ export function createWorld(api) {
   $('wCostruisci').onclick = openPlans;
   $('wPlansClose').onclick = () => setState('menu');
   $('wNew').onclick = () => { api.newProject(); goHome(); play(); };
-  $('wParco').onclick = () => { api.newProject(park(), 'Parco giochi'); opt.guided = true; save(); w.pos.set(-150, -575, FLOOR.z); w.vel.set(0, 0, 0); w.fly = false; unstick(); face([10, -250, 14]); play(); api.toast('La gru è pronta: P per accenderla, E per salire, W A S D per guidare e V per la calamita.'); };
+  $('wParco').onclick = () => { api.newProject(park(), 'Parco giochi'); opt.guided = true; save(); w.pos.set(-128, -700, groundAt(-128, -700)); w.vel.set(0, 0, 0); w.fly = false; unstick(); face([-20, -330, 0]); play(); api.toast('La gru è pronta: P per accenderla, E per salire, W A S D per guidare e V per la calamita.'); };
   $('wLoad').onclick = api.openProjects;
   $('wSfide').onclick = openChallenges;
-  $('wChalClose').onclick = () => setState('menu');
+  $('wKeysBtn').onclick = () => setState('help');
+  $('wHelpClose').onclick = $('wChalClose').onclick = () => setState('menu');
   $('wAgain').onclick = () => { beginChallenge(game.now); play(); };
   $('wCad').onclick = () => leave();
   $('wInvClose').onclick = play;
@@ -1376,11 +1448,16 @@ export function createWorld(api) {
     tickCrumbs(dt);
     swing = Math.max(0, swing - dt * 5);
     if (hand.held) {
-      const a = Math.sin(swing * Math.PI);
-      hand.camera.aspect = view.persp.aspect; hand.camera.updateProjectionMatrix();
-      const x = Math.min(5.6, 3.6 * hand.camera.aspect);
+      const a = Math.sin(swing * Math.PI), asp = view.persp.aspect;
+      if (hand.camera.aspect !== asp) { hand.camera.aspect = asp; hand.camera.updateProjectionMatrix(); }
+      // it lags a little behind the eyes, swings with the steps and rises when you change it
+      const soft = 1 - Math.exp(-dt * 12);
+      hand.sx += (clamp(short(w.yaw - (hand.yaw ?? w.yaw)) * 9, -0.9, 0.9) - hand.sx) * soft; hand.sy += (clamp((w.pitch - (hand.pitch ?? w.pitch)) * 9, -0.7, 0.7) - hand.sy) * soft;
+      hand.yaw = w.yaw; hand.pitch = w.pitch;
+      hand.up = Math.min(1, hand.up + dt * 6);
+      const x = 5.13 * asp * (asp > 1.6 ? 0.78 : 0.82), down = (1 - hand.up) ** 2 * 3.4, stride = w.ground && !w.fly ? Math.min(1, Math.hypot(w.vel.x, w.vel.y) / 88) : 0;
       hand.held.visible = w.state === 'play' && !S.carry && !ride.on;
-      hand.held.position.set(x - a * 1.6, 11 + a * 1.6, -3.5 + a * 0.6 + Math.abs(Math.sin(w.bob * 0.5)) * 0.18);
+      hand.held.position.set(x - a * 1.6 - hand.sx + Math.cos(w.bob * 0.5) * 0.16 * stride, 11 + a * 1.6, -3.35 + a * 0.6 - hand.sy - down + Math.abs(Math.sin(w.bob * 0.5)) * 0.2 * stride);
       hand.held.rotation.x = -a * 0.7;
     }
   }

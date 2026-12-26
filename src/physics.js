@@ -57,6 +57,7 @@ export class Sim {
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
     this.time = 0;
     this.frozen = new Map(); // part id -> joints kept where they are
+    this.stir = new Set(); // bodies let go of: at rest they may be asleep (see the sleep flag in mjcf.js), and must notice
     this.pace = {}; // motor id -> rad/s (servo) or m/s (winch) it must not exceed for now
     this.travel = 0; this.heard = { travel: 0, time: 0 }; // how far the motors have turned so far (rad)
     this.snaps = new Set(); // ids of strings seen jumping round a pulley
@@ -84,7 +85,7 @@ export class Sim {
       const on = !!c.magnet?.[m.id];
       if (on === m.on) continue;
       m.on = on;
-      if (!on) for (const q of m.catches) { q.held = false; q.f = null; this.data.eq_active[q.eq] = 0; }
+      if (!on) for (const q of m.catches) { if (q.held) this.stir.add(q.body); q.held = false; q.f = null; this.data.eq_active[q.eq] = 0; }
     }
     for (const [pid, a] of Object.entries(this.servoId)) {
       const w = this.meta.servos[pid].spin; // turning for ever: a speed in percent, reached in a tenth of a second
@@ -151,7 +152,13 @@ export class Sim {
         if (reel.has(a)) this.travel += Math.abs(go) / 0.008;
       }
       const before = tids.map(([, t]) => L[t]);
-      mj.mj_step(this.model, this.data);
+      if (this.stir.size) { // the least touch wakes them
+        const X = this.data.xfrc_applied, was = [...this.stir].map((b) => [6 * b + 2, X[6 * b + 2]]);
+        for (const [k, v] of was) X[k] = v - 1e-7;
+        mj.mj_step(this.model, this.data);
+        for (const [k, v] of was) X[k] = v;
+        this.stir.clear();
+      } else mj.mj_step(this.model, this.data);
       for (const d of dofs) this.travel += Math.abs(qvel[d]) * dt;
       // a string that jumps to the far side of a pulley changes length by millimetres in one
       // half-millisecond step, far faster than anything can move: remember it, the app warns
@@ -272,7 +279,7 @@ export class Sim {
   }
   // The frozen pieces that move together with this one.
   frozenWith(partId) { const w = this.model.body_weldid, b = w[this.bodyId[partId]]; return [...this.frozen.keys()].filter((id) => w[this.bodyId[id]] === b); }
-  thaw(partId) { const l = this.frozenWith(partId); for (const id of l) this.frozen.delete(id); return l.length > 0; }
+  thaw(partId) { const l = this.frozenWith(partId); for (const id of l) { this.frozen.delete(id); this.stir.add(this.bodyId[id]); } return l.length > 0; }
 
   // How fast the motors have been turning since you last asked, all together (rad/s).
   motorSpeed() {

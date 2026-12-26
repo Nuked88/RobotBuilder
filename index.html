@@ -95,15 +95,15 @@
         <div class="wtip"><b id="wName"></b><div id="wTip"></div></div>
         <div class="wbar" id="wBar"></div>
       </div>
-      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi e garage <b>P</b> prova <b>V</b> copia <b>Z</b> annulla <b>Esc</b> menu</div>
+      <div class="wkeys" id="wKeys" aria-hidden="true"></div>
       <aside class="wedit" id="wEdit" hidden role="dialog" aria-label="Impostazioni del pezzo">
-        <div class="wedhead"><span id="wEdHint">Impostazioni. Clicca un altro pezzo per passare al suo.</span><button id="wEditClose">Torna a costruire (F)</button></div>
+        <div class="wedhead"><b>Impostazioni</b><button id="wEditClose">Chiudi (F)</button><span id="wEdHint">Clicca un altro pezzo per passare al suo.</span></div>
         <div id="wEditBody"></div>
       </aside>
       <div class="wover" id="wInv" hidden role="dialog" aria-label="Pezzi e garage">
         <div class="wpanel winv">
           <div class="dhead"><h2>Pezzi e garage</h2><button id="wInvClose">Torna a costruire (E)</button></div>
-          <p>Clic: lo prendi in mano. Un numero da 1 a 9 mentre ci sei sopra: va in quel posto della barra.</p>
+          <p id="wInvTip"></p>
           <div id="wItems"></div>
         </div>
       </div>
@@ -122,6 +122,48 @@
           <div class="wcards" id="wPlanCards"></div>
         </div>
       </div>
+      <div class="wover" id="wHelp" hidden role="dialog" aria-label="Tutti i tasti">
+        <div class="wpanel">
+          <div class="dhead"><h2>Tutti i tasti</h2><button id="wHelpClose">Torna al menu</button></div>
+          <div class="whelp">
+            <section><h3>Muoverti</h3><dl>
+              <div><dt><kbd>W A S D</kbd></dt><dd>cammina, W due volte corri</dd></div>
+              <div><dt><kbd>Mouse</kbd></dt><dd>guardati attorno</dd></div>
+              <div><dt><kbd>Spazio</kbd></dt><dd>salta, due volte voli</dd></div>
+              <div><dt><kbd>Shift</kbd></dt><dd>piano, in volo scendi</dd></div>
+              <div><dt><kbd>C</kbd></dt><dd>torna davanti al modello</dd></div>
+              <div><dt><kbd>M</kbd></dt><dd>suoni accesi o spenti</dd></div>
+            </dl></section>
+            <section><h3>Costruire</h3><dl>
+              <div><dt><kbd>Sinistro</kbd></dt><dd>posa, tenuto premuto allunga</dd></div>
+              <div><dt><kbd>Destro</kbd></dt><dd>rompe, con Shift tutto il pezzo</dd></div>
+              <div><dt><kbd>Centrale</kbd></dt><dd>ti dà il pezzo che guardi</dd></div>
+              <div><dt><kbd>Rotella</kbd><kbd>1-9</kbd></dt><dd>cambia pezzo</dd></div>
+              <div><dt><kbd>E</kbd></dt><dd>tutti i pezzi e il garage</dd></div>
+              <div><dt><kbd>G</kbd></dt><dd>prendi e sposta</dd></div>
+              <div><dt><kbd>V</kbd></dt><dd>prendi una copia</dd></div>
+              <div><dt><kbd>R</kbd><kbd>T</kbd></dt><dd>gira e ribalta</dd></div>
+              <div><dt><kbd>R</kbd>+<kbd>mouse</kbd></dt><dd>giralo come vuoi</dd></div>
+              <div><dt><kbd>F</kbd></dt><dd>impostazioni del pezzo</dd></div>
+              <div><dt><kbd>K</kbd></dt><dd>macchina nel garage</dd></div>
+              <div><dt><kbd>Z</kbd></dt><dd>annulla</dd></div>
+            </dl></section>
+            <section><h3>Provare</h3><dl>
+              <div><dt><kbd>P</kbd></dt><dd>avvia, e di nuovo per fermare</dd></div>
+              <div><dt><kbd>E</kbd></dt><dd>sali, poi guidi con W A S D</dd></div>
+              <div><dt><kbd>C</kbd><kbd>Rotella</kbd></dt><dd>da dentro, più vicino o lontano</dd></div>
+              <div><dt><kbd>R F</kbd><kbd>T G</kbd></dt><dd>due tasti per ogni motore</dd></div>
+              <div><dt><kbd>Shift</kbd></dt><dd>motori al massimo</dd></div>
+              <div><dt><kbd>V</kbd></dt><dd>calamita</dd></div>
+              <div><dt><kbd>Sinistro</kbd></dt><dd>afferra un pezzo, poi lascialo</dd></div>
+              <div><dt><kbd>Destro</kbd></dt><dd>congelalo a mezz'aria</dd></div>
+              <div><dt><kbd>X</kbd></dt><dd>rallentatore</dd></div>
+              <div><dt><kbd>Invio</kbd></dt><dd>ricomincia da capo</dd></div>
+              <div><dt><kbd>H</kbd></dt><dd>nelle sfide, una soluzione</dd></div>
+            </dl></section>
+          </div>
+        </div>
+      </div>
       <div class="wover" id="wMenu" role="dialog" aria-label="Menu">
         <div class="wmenu">
           <div class="wtitle"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>RobotBuilder</h1></div>
@@ -130,37 +172,10 @@
             <button id="wCostruisci" class="big"><b>Costruisci con me</b><small id="wPlansN"></small></button>
             <button id="wSfide" class="big"><b>Sfide</b><small id="wSfideN"></small></button>
             <button id="wParco" class="big wide"><b>Parco giochi</b><small>Una gru già pronta da guidare, rampe, birilli e casse da spostare</small></button>
-            <button id="wLoad">I miei progetti</button>
             <button id="wNew">Prato vuoto</button>
+            <button id="wLoad">I miei progetti</button>
+            <button id="wKeysBtn" class="wide">Tutti i tasti</button>
           </div>
-          <details class="wmore"><summary>Tutti i tasti</summary>
-          <dl class="whelp">
-            <div><dt>W A S D</dt><dd>cammina (W due volte: corri)</dd></div>
-            <div><dt>Mouse</dt><dd>guardati attorno</dd></div>
-            <div><dt>Tasto sinistro</dt><dd>posa quello che hai in mano</dd></div>
-            <div><dt>Tasto destro</dt><dd>rompi (con Shift: tutto il pezzo)</dd></div>
-            <div><dt>Tasto centrale</dt><dd>prendi in mano il pezzo che guardi</dd></div>
-            <div><dt>Rotella, 1-9</dt><dd>scegli il pezzo (se ne tieni uno, lo inclina)</dd></div>
-            <div><dt>Spazio</dt><dd>salta (due volte: vola)</dd></div>
-            <div><dt>Shift</dt><dd>cammina piano, in volo scendi</dd></div>
-            <div><dt>G</dt><dd>prendi il pezzo che guardi e spostalo</dd></div>
-            <div><dt>V</dt><dd>prendine una copia (nella prova: la calamita)</dd></div>
-            <div><dt>K</dt><dd>metti nel garage la macchina che guardi</dd></div>
-            <div><dt>F</dt><dd>impostazioni del pezzo che guardi</dd></div>
-            <div><dt>R</dt><dd>gira in orizzontale</dd></div>
-            <div><dt>T</dt><dd>ribalta in verticale</dd></div>
-            <div><dt>R + mouse</dt><dd>tieni R e muovi: giralo come vuoi</dd></div>
-            <div><dt>P</dt><dd>prova la macchina, e di nuovo per fermarla</dd></div>
-            <div><dt>E</dt><dd>nella prova: sali sulla macchina, poi guidi con W A S D</dd></div>
-            <div><dt>C, rotella</dt><dd>alla guida: vista dal sedile, avvicina o allontana</dd></div>
-            <div><dt>H</dt><dd>nelle sfide: mostra una macchina che ci riesce</dd></div>
-            <div><dt>Invio</dt><dd>nella prova: ricomincia subito da capo</dd></div>
-            <div><dt>R F, T G…</dt><dd>nella prova: due tasti per ogni motore (con Shift al massimo)</dd></div>
-            <div><dt>Clic, destro</dt><dd>nella prova: afferra un pezzo, congelalo a mezz'aria</dd></div>
-            <div><dt>X</dt><dd>nella prova: rallentatore</dd></div>
-            <div><dt>C</dt><dd>torna davanti al modello</dd></div>
-          </dl>
-          </details>
           <details class="wmore"><summary>Altro: esempi, mouse, vista progetto</summary>
             <div class="wbtns">
               <button data-ex="2">Esempio: braccio</button>
@@ -263,6 +278,6 @@
     </div>
   </div>
   <div class="toast" id="toast" hidden></div>
-  <div class="loading" id="loading"><div class="spinner"></div><span>Carico il motore fisico…</span></div>
+  <div class="loading" id="loading"><div class="lmark" aria-hidden="true"><i></i><i></i><i></i></div><b>RobotBuilder</b><span>Preparo il prato e il motore fisico…</span></div>
 </div>
 <script type="module" src="/src/app.js"></script>

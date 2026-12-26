@@ -67,6 +67,29 @@ export class View {
     new ResizeObserver(() => this.resize()).observe(container);
   }
 
+  // If the picture cannot keep up, draw it a little coarser: a smooth game beats a sharp one. When
+  // that does not help the slowness comes from somewhere else, and the sharp picture comes back.
+  adapt(ms, playing) {
+    const a = (this.pace ||= { auto: true, level: 0, wait: 40, n: 0, sum: 0, before: 0 });
+    if (!a.auto) return;
+    if (!playing || ms > 250) { a.n = a.sum = 0; a.wait = Math.max(a.wait, 20); return; }
+    if (a.wait > 0) { a.wait--; return; }
+    a.n++; a.sum += ms;
+    if (a.n < 20 || a.sum < 1500) return;
+    const avg = a.sum / a.n;
+    a.n = a.sum = 0;
+    if (a.before && avg > a.before * 0.9) { this.setSharpness(a.level - 1); a.auto = false; }
+    else if (avg > 24 && a.level < 3) { a.before = avg; this.setSharpness(a.level + 1); }
+    else a.before = 0;
+  }
+  setSharpness(level) {
+    const a = this.pace, size = level > 1 ? 1024 : 2048, map = this.sun.shadow;
+    a.level = level; a.wait = 20;
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * [1, 0.8, 0.65, 0.5][level]);
+    if (map.mapSize.x !== size) { map.mapSize.set(size, size); map.map?.dispose(); map.map = null; }
+    this.resize();
+  }
+
   // First person: the camera is moved by the player (world.js), not by the orbit controls.
   setFirstPerson(on) {
     this.setGlide(null);

@@ -8,7 +8,7 @@ export const X0 = -1284, Y0 = -1444, // so that a building block covers exactly 
 const FLAT = { x0: FLOOR.x0 - P, x1: FLOOR.x1 + P, y0: FLOOR.y0 - P, y1: FLOOR.y1 + P };
 
 export const hash = (i, j) => { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); };
-function noise(x, y) {
+export function noise(x, y) {
   const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, s = (t) => t * t * (3 - 2 * t);
   const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
   return a + (b - a) * s(u) + (c - a) * s(v) + (a - b - c + d) * s(u) * s(v);

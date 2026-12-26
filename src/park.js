@@ -18,7 +18,7 @@ export function park() {
   for (const [x, y] of skittles(200, -40, 4)) add(toyPart('skittle', [x, y, 8]));
   add(toyPart('ball', [192, -240, 8]));
   // left: boxes piled up, a heavy one, and a few crates to carry around
-  for (let k = 0; k < 4; k++) for (let i = 0; i < 4 - k; i++) add(toyPart('box', [-240 + i * 24 + k * 8, -80, 8 + k * 16]));
+  for (let k = 0; k < 4; k++) for (let i = 0; i < 4 - k; i++) add(toyPart('box', [-232 + i * 16 + k * 8, -80, 8 + k * 16]));
   for (const x of [-200, -160]) add(toyPart('crate', [x, -260, 8]));
   add(toyPart('heavy', [-280, -220, 8]));
   return d;

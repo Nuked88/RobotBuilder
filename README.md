@@ -65,7 +65,9 @@ Dal menu (Esc): una macchinina da guidare, una gru con la calamita, una catapult
 
 Nel menu ci sono nove sfide: buttare giù una torre, fare gol, fare strike, alzare una cassa, posarla su un tavolo, tirarla fuori da un deposito, parcheggiare in cima a una rampa, lanciare una palla lontano, guidare sotto tre porte. La scena è già pronta, si costruisce la macchina e contano solo i motori. Vincere vale una stella, farlo in fretta o lontano due o tre; il record resta salvato nel browser. **H** mostra, con le stesse sagome, una macchina che ci riesce (la tua viene messa da parte e Z la riporta). Nelle sfide alla guida il tuo giro migliore torna come un fantasma azzurro, e a ogni porta leggi quanto sei avanti o indietro.
 
-Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
+Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera. L'elenco completo dei tasti è nel menu, in **Tutti i tasti**.
+
+Se il computer non regge la nitidezza piena, il gioco la abbassa da solo quel tanto che basta per restare fluido. Gli oggetti fermi non pesano sulla fisica finché qualcosa non li tocca.
 
 ## Come si usa la vista progetto
 

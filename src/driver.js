@@ -52,9 +52,11 @@ export function createRide({ S, view, moveSet }) {
       const mid = [0, 1].map((k) => (b.min[k] + b.max[k]) / 2);
       // the highest block, the most central one if there are more
       const seat = mine.filter(isBlock).map((p) => { const q = docBounds({ parts: [p], pulleys: [], winches: [] }), c = [(q.min[0] + q.max[0]) / 2, (q.min[1] + q.max[1]) / 2, q.max[2]]; return { p, c, v: c[2] - Math.hypot(c[0] - mid[0], c[1] - mid[1]) * 0.05 }; }).sort((a, c) => c.v - a.v)[0];
+      // from the seat you look over whatever is bolted right next to it
+      const over = mine.filter((p) => p !== seat?.p).map((p) => docBounds({ parts: [p], pulleys: [], winches: [] })).filter((q) => seat && Math.hypot(Math.max(q.min[0] - seat.c[0], 0, seat.c[0] - q.max[0]), Math.max(q.min[1] - seat.c[1], 0, seat.c[1] - q.max[1])) < 16).map((q) => q.max[2] - seat.c[2]);
       const part = seat?.p || mine.find((p) => !isServo(p)) || mine[0], spot = seat?.c || [...mid, b.max[2]], pose = partPose(part);
       on = {
-        id, set, part, q0: pose.quat, off: qRot(qInv(pose.quat), spot.map((v, k) => v - pose.pos[k])), inside: on?.inside || false,
+        id, set, part, eye: clamp(Math.max(0, ...over) + 9, 15, 60), q0: pose.quat, off: qRot(qInv(pose.quat), spot.map((v, k) => v - pose.pos[k])), inside: on?.inside || false,
         size: clamp(Math.hypot(...all.max.map((v, k) => v - all.min[k])) * 1.0 + 38, 85, 330), wheels: new Set(motors.map((m) => m.id)), fwd: look, base: null, st: null, driven: 0, over: 0, idle: 0, speed: 0, at: null,
       };
       ride.feel(0);
@@ -84,7 +86,7 @@ export function createRide({ S, view, moveSet }) {
     camera(cam, w) {
       const cp = Math.cos(w.pitch), aim = [Math.sin(w.yaw) * cp, Math.cos(w.yaw) * cp, Math.sin(w.pitch)];
       const eye = on.at.map((v, k) => v + on.up[k] * 15);
-      if (on.inside) cam.position.set(...eye);
+      if (on.inside) cam.position.set(...on.at.map((v, k) => v + on.up[k] * on.eye));
       else {
         const c = [eye[0], eye[1], eye[2] + 6], D = on.size * zoom;
         cam.position.set(...c.map((v, k) => v - aim[k] * D));

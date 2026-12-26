@@ -13,19 +13,22 @@ export function pictures(view, sets, w = 240, h = 160) {
     sun.position.set(-2, -3, 4); sky.position.set(0, 0, 1);
     sc.add(sun, sky);
     cam.up.set(0, 0, 1); cam.position.set(-0.8, -1, 0.75); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
-    for (const { key, parts, zone } of todo) {
+    for (let { key, parts, zone } of todo) {
       const g = new THREE.Group();
       for (const p of parts) {
         const m = view.partMesh(p);
         view.placePart(m.g, p); g.add(m.g);
         if (m.horn) { const q = partPose(p); m.horn.position.set(...q.pos); m.horn.quaternion.set(q.quat[1], q.quat[2], q.quat[3], q.quat[0]); g.add(m.horn); }
       }
+      const all = docBounds({ parts, pulleys: [], winches: [] });
+      // a line to reach is as wide as you like: here only the bit above the thing to lift
+      if (zone?.line) zone = { min: [all.min[0] - 14, all.min[1] - 14, zone.min[2]], max: [all.max[0] + 14, all.max[1] + 14, zone.max[2]] };
       if (zone?.min) {
         const s = zone.max.map((v, k) => v - zone.min[k]), b = new THREE.Mesh(new THREE.BoxGeometry(...s), new THREE.MeshBasicMaterial({ color: 0x35d06f, transparent: true, opacity: 0.45, depthWrite: false }));
         b.position.set(...zone.min.map((v, k) => v + s[k] / 2)); g.add(b);
       }
       // as large as fits: measured on the corners of the box as the camera sees them
-      const b = docBounds({ parts, pulleys: [], winches: [] }), z = zone?.min ? zone : b, lo = b.min.map((v, k) => Math.min(v, z.min[k])), hi = b.max.map((v, k) => Math.max(v, z.max[k]));
+      const b = all, z = zone?.min ? zone : b, lo = b.min.map((v, k) => Math.min(v, z.min[k])), hi = b.max.map((v, k) => Math.max(v, z.max[k]));
       const pts = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]).applyMatrix4(new THREE.Matrix4().extractRotation(cam.matrixWorldInverse)));
       const X = pts.map((v) => v.x), Y = pts.map((v) => v.y), mx = (Math.min(...X) + Math.max(...X)) / 2, my = (Math.min(...Y) + Math.max(...Y)) / 2;
       const k = 0.92 / Math.max((Math.max(...X) - Math.min(...X)) / 2 / (w / h), (Math.max(...Y) - Math.min(...Y)) / 2);
