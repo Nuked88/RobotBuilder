@@ -507,6 +507,8 @@ export function createWorld(api) {
   }
   const aimVec = () => new THREE.Vector3(Math.sin(w.yaw) * Math.cos(w.pitch), Math.cos(w.yaw) * Math.cos(w.pitch), Math.sin(w.pitch));
 
+  // When the button really moved, not when a slow frame lets us hear of it: a quick click must stay a click.
+  let when = 0;
   function useDown() {
     if (running()) { if (S.drag) { letGo(); return; } grab(); return; }
     if (S.nodeDrag) { press = null; tieNode(); return; }
@@ -514,7 +516,7 @@ export function createWorld(api) {
     if (guide.target && (w.step || guideAim())) { press = null; if (guideAim()) placeNext(); else { sound('no'); api.toast('Il prossimo pezzo va sulla sagoma azzurra: guardala e clicca.'); } return; }
     const it = item(), n = count(), x = cx(), y = cy();
     newFrom = S.doc.nextId; spun = null;
-    press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, n };
+    press = { t: when, yaw: w.yaw, pitch: w.pitch, n };
     if (it.toy) {
       press = null;
       const c = api.blockCellAt(x, y);
@@ -719,12 +721,12 @@ export function createWorld(api) {
   }
   function letGo() { S.drag = null; S.sim?.clearForces(); press = null; rope.visible = false; drawTip(); }
   function useUp() {
-    if (S.drag && (!press || performance.now() - press.t > 260)) { letGo(); return; } // a short click keeps hold of it
+    if (S.drag && (!press || when - press.t > 260)) { letGo(); return; } // a short click keeps hold of it
     if (S.drag) return;
-    if (S.nodeDrag) { if (press && performance.now() - press.t > 260 && S.nodeDrag.moved) tieNode(); press = null; return; }
-    if (S.carry) { if (press && performance.now() - press.t > 260 && Math.hypot(w.yaw - press.yaw, w.pitch - press.pitch) > 0.05) dropIt(); press = null; return; }
+    if (S.nodeDrag) { if (press && when - press.t > 260 && S.nodeDrag.moved) tieNode(); press = null; return; }
+    if (S.carry) { if (press && when - press.t > 260 && Math.hypot(w.yaw - press.yaw, w.pitch - press.pitch) > 0.05) dropIt(); press = null; return; }
     if (!press) return;
-    const pr = press, held = performance.now() - pr.t > 260 && Math.hypot(w.yaw - pr.yaw, w.pitch - pr.pitch) > 0.05;
+    const pr = press, held = when - pr.t > 260 && Math.hypot(w.yaw - pr.yaw, w.pitch - pr.pitch) > 0.05;
     press = null;
     if (running()) return;
     if (S.rimDraft) leaveRim(pr.n);
@@ -1004,7 +1006,7 @@ export function createWorld(api) {
     if (!pose) return;
     const q = new THREE.Quaternion(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]), pm = hit.point.clone().multiplyScalar(0.001);
     S.drag = { partId: hit.id, local: pm.clone().sub(new THREE.Vector3(...pose.pos)).applyQuaternion(q.invert()), target: pm.clone() };
-    press = { t: performance.now(), dist: hit.point.distanceTo(view.camera.position) };
+    press = { t: when, dist: hit.point.distanceTo(view.camera.position) };
     sound('pick'); drawTip();
   }
   // Every motor has two keys of its own: hold one and it turns, more than one motor at a time.
@@ -1195,7 +1197,7 @@ export function createWorld(api) {
       const { w: W, h: H } = view.size, side = s === 'edit' ? $('wEdit').getBoundingClientRect().width : 0;
       if (side && side < W * 0.6) view.persp.setViewOffset(W, H, side / 2, 0, W, H); else view.persp.clearViewOffset();
     }
-    if (s !== 'play') { frame.visible = false; if (S.carry || S.nodeDrag) stepBack(); if (S.strand) api.aimStrand(null); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; useUp(); }
+    if (s !== 'play') { frame.visible = false; if (S.carry || S.nodeDrag) stepBack(); if (S.strand) api.aimStrand(null); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; when = performance.now(); useUp(); }
     if (s === 'menu') drawMenu();
   }
   // Right after Esc the browser refuses the mouse for about a second: that is not a real refusal, so ask again.
@@ -1371,11 +1373,12 @@ export function createWorld(api) {
     w.yaw += dx * k;
     w.pitch = clamp(w.pitch - dy * k, -1.55, 1.55);
   }
-  function button(b, isDown) {
+  function button(b, isDown, t = performance.now()) {
+    when = t;
     if (ride.on) return; // both hands on the wheel
     if (b === 0) (isDown ? useDown : useUp)();
     else if (b === 1) { if (isDown) pickItem(); }
-    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
+    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: when, yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
   }
   canvas.addEventListener('pointerdown', (e) => {
     if (w.on && w.state === 'edit') { // the numbers of a string: drag one to move it, right click takes it away
@@ -1392,11 +1395,11 @@ export function createWorld(api) {
   canvas.addEventListener('pointermove', (e) => { if (!w.on || w.state !== 'edit') return; if (S.nodeDrag) api.updateNodeDrag(e.offsetX, e.offsetY); canvas.style.cursor = S.nodeDrag ? 'grabbing' : api.pickNode(e.offsetX, e.offsetY) ? 'grab' : ''; });
   canvas.addEventListener('pointerup', () => { if (w.on && w.state === 'edit' && S.nodeDrag) api.endNodeDrag(); });
   // mousedown, not pointerdown: a second button pressed while the first is held only shows up here
-  canvas.addEventListener('mousedown', (e) => { if (!w.on || w.state !== 'play' || w.free) return; e.preventDefault(); if (document.pointerLockElement) button(e.button, true); });
+  canvas.addEventListener('mousedown', (e) => { if (!w.on || w.state !== 'play' || w.free) return; e.preventDefault(); if (document.pointerLockElement) button(e.button, true, e.timeStamp); });
   document.addEventListener('mouseup', (e) => {
     if (!w.on || w.state !== 'play') return;
     if (w.free) { if (dragLook && dragLook.moved < 5) { button(dragLook.b, true); button(dragLook.b, false); } dragLook = null; return; }
-    button(e.button, false);
+    button(e.button, false, e.timeStamp);
   });
   document.addEventListener('mousemove', (e) => {
     if (!w.on || w.state !== 'play') return;
