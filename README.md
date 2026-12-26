@@ -16,7 +16,9 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
-| G, oppure Mano | Prende il pezzo che guardi: segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla. Un servo si porta dietro quello che ha sull'albero. Con Shift prendi tutta la macchina |
+| 0, oppure Q | La mano, sempre in fondo alla barra. Il tasto sinistro prende il pezzo che guardi, il destro tutta la macchina. Con la mano non si rompe niente. Q la mette via |
+| Con un pezzo in mano | Resta dov'è finché non guardi altrove, poi segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla. Un servo si porta dietro quello che ha sull'albero |
+| G | Prende al volo il pezzo che guardi, senza cambiare attrezzo (con Shift tutta la macchina) |
 | R | Gira in orizzontale il pezzo che tieni o che guardi (Shift: al contrario) |
 | T | Lo ribalta in verticale, sempre rispetto a come lo stai guardando |
 | R tenuto + mouse | La vista si ferma e il mouse gira il pezzo: di lato gira, su e giù ribalta |

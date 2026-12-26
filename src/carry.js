@@ -1,11 +1,13 @@
 // Picking a piece up, turning it and putting it down, the way building games with physics do it.
 // It follows where you look and lies against whatever is there; one click takes it, one leaves
 // it, and it sticks to what it touches: with a pin where two holes line up, with glue elsewhere.
+// Taking it does not move it: it stays where it is until you look elsewhere, and then goes from
+// there, held by the spot it rested on, which slides under the crosshair as you go.
 // Until you turn it, a beam, a servo or a wheel turns by itself to fit the hole you point at.
 // Once you have turned it, it stays the way you want it and sticks however it lies.
 import {
   P, FLOOR, AXIS_INDEX, fam, isBeam, isBlock, isServo, toWorld, NVEC, SERVO_MODELS, servoSpec, holePos, holeWorld, holeIndexAt, holeAt, shiftItem,
-  docBounds, solidBox, digs, cellBox, boxesOverlap, pinMembers, shaftMembers, glueLinks, contact, wheelWorld, rad, wheelAt,
+  docBounds, solidBox, digs, cellBox, boxesOverlap, pinMembers, shaftMembers, glueLinks, contact, wheelWorld, rad, wheelAt, mountOf,
 } from './model.js';
 import { carriedBy, cloneItems, merge, rotateItems, withDependents, xfShift } from './ops.js';
 
@@ -35,7 +37,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   const holds = (pin, a, b) => { const m = pinMembers(S.doc, pin); return m.some((q) => q.part === a) && m.some((q) => (b ? q.part === b : q.kind === 'board')); };
 
   // id: what you point at. whole: with everything attached to it. copy: a duplicate, the original stays.
-  function start(id, { whole = false, copy = false, point = null, undo = true, all = null } = {}) {
+  function start(id, { whole = false, copy = false, point = null, undo = true, all = null, eye = null } = {}) {
     const f = COLLS.map((k) => S.doc[k].find((o) => o.id === id)).find(Boolean);
     if (!f || S.doc.pins.includes(f)) return false;
     if (f.fixed || (whole && S.doc.parts.includes(f) && moveSet(id, true).some((o) => o.fixed))) { toast(f.fixed ? 'Questo fa parte della sfida, resta dov\'è.' : 'La macchina è attaccata a un pezzo della sfida, che non si sposta: prendi i pezzi uno alla volta.'); return false; }
@@ -66,6 +68,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       held: copy ? [] : doc.pins.filter((p) => !set.has(p) && pinMembers(doc, p).some((m) => m.part && ids.has(m.part.id))),
       dist: point ? point.distanceTo(view.camera.position) : 90, freed: false,
     };
+    const tied = eye && !whole && kind !== 'wheel' ? ties(main) : [];
     keep();
     C.freed = !copy && (C.held.some((p) => pinMembers(doc, p).length > 1) || (doc.glue || []).some(([a, b]) => ids.has(a) !== ids.has(b)));
     doc.glue = (doc.glue || []).filter(([a, b]) => ids.has(a) === ids.has(b)); // it comes off
@@ -76,12 +79,52 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     else C.a0 = holdPoint();
     if (kind !== 'beam') C.a0 = { x: snapP(C.a0.x), y: snapP(C.a0.y), z: snapP(C.a0.z) };
     C.shift = [0, 0, 0];
+    if (eye) C.grip = gripOn(tied, eye);
     C.wheelHole = kind === 'beam' ? C.wheels.map((w) => holeIndexAt(main, w.x, w.z)) : [];
     S.carry = C; view.skip = ids;
+    if (C.grip) C.grip.behind = view.pickSurface(...eye).id;
     view.setGlide(ids);
     paint();
     return true;
   }
+  // What it rests on, and where that is on the screen compared to the crosshair (eye = [x, y]).
+  // {to, k, sgn, face: the side it lies against, dx, dy, from: the view when you took it}
+  function gripOn(tied, eye) {
+    const o = C.main, a = xyz(C.a0), far = (t) => Math.hypot(t.at.x - a[0], t.at.y - a[1], t.at.z - a[2]);
+    const mine = C.kind === 'beam' || C.kind === 'rim' ? [o] : C.parts, down = C.kind !== 'wheel' && mine.some((p) => contact(p, 'G'));
+    const tie = tied.filter((t) => t.to !== 'G' && t.at && !C.ids.has(t.to.id)).sort((p, q) => (p.how === 'touch') - (q.how === 'touch') || far(p) - far(q))[0];
+    const g = { to: 'G', k: 2, sgn: 1, face: FLOOR.z, gone: 0, still: true, from: viewNow() };
+    let t = [a[0], a[1], FLOOR.z];
+    if (C.kind === 'wheel') t = xyz(wheelWorld(o));
+    else if (tie && (!down || tie.how !== 'touch')) {
+      const c = contact(o, tie.to), at = xyz(tie.at);
+      if (C.kind === 'beam') { // by the hole that holds it
+        const l = Array.from({ length: o.holes }, (_, i) => ({ ...holeWorld(o, i), i }));
+        C.a0 = l.reduce((p, q) => (Math.hypot(q.x - at[0], q.y - at[1], q.z - at[2]) < Math.hypot(p.x - at[0], p.y - at[1], p.z - at[2]) - 0.01 ? q : p)); C.gi = C.a0.i;
+      } else if (c && isBlock(o) && C.kind !== 'rim') { // by a cell that lies against the other piece
+        const b = cellBox(tie.to), goal = isBeam(tie.to) ? c.p : a.map((q, i) => Math.min(b.max[i] - P / 2, Math.max(b.min[i] + P / 2, q)));
+        const w = a.map((q, i) => (i === c.k ? q : o.c[i] + Math.min(o.s[i] - 1, Math.max(0, Math.round((goal[i] - o.c[i]) / P))) * P));
+        C.a0 = { x: w[0], y: w[1], z: w[2] };
+      }
+      t = xyz(C.a0);
+      Object.assign(g, { to: tie.to, k: -1 });
+      if (c) { Object.assign(g, { k: c.k, sgn: Math.sign(t[c.k] - c.p[c.k]) || 1, face: c.p[c.k] }); if (tie.how !== 'shaft') t[c.k] = c.p[c.k]; }
+    }
+    const s = view.project({ x: t[0], y: t[1], z: t[2] });
+    g.dx = s.x - eye[0]; g.dy = s.y - eye[1];
+    if (![g.dx, g.dy].every(Number.isFinite) || Math.hypot(g.dx, g.dy) > view.size.h) g.dx = g.dy = 0;
+    g.fade = 0.3 + Math.hypot(g.dx, g.dy) / view.size.h;
+    return g;
+  }
+  function viewNow() { const e = view.camera.matrixWorld.elements; return [-e[8], -e[9], -e[10], e[12], e[13], e[14]]; }
+  // How far you have turned or walked since you took it, never less than before.
+  function stray(g) {
+    const v = viewNow(), q = g.from, turned = Math.acos(Math.min(1, v[0] * q[0] + v[1] * q[1] + v[2] * q[2])), walked = Math.hypot(v[3] - q[3], v[4] - q[4], v[5] - q[5]);
+    g.gone = Math.max(g.gone, turned + walked / 220);
+    if (g.gone > 0.03) g.still = false;
+    return g.still ? 1 : Math.max(0, 1 - (g.gone - 0.03) / g.fade);
+  }
+
   // A piece that was not there yet, straight into your hand.
   function fresh(part) {
     pushUndo();
@@ -155,10 +198,26 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
 
   function update(sx, sy) {
     if (!C) return;
-    const s = view.pickSurface(sx, sy);
-    const h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group' || C.kind === 'rim', sides: C.kind !== 'wheel' && C.kind !== 'rim' });
+    const g = C.grip, near = g ? stray(g) : 0;
+    if (g?.still) { stay(g); return; }
+    if (near) {
+      const x = sx + g.dx * near, y = sy + g.dy * near, q = view.pickSurface(sx, sy).id;
+      // point at a piece and it goes right there; what was behind it all along does not count, and
+      // on the piece it rests on it just slides along
+      if (q !== undefined && (q === g.to.id ? view.pickSurface(x, y).id !== q : q !== g.behind)) C.grip = null;
+      else { sx = x; sy = y; }
+    }
+    let s = view.pickSurface(sx, sy);
+    let h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group' || C.kind === 'rim', sides: C.kind !== 'wheel' && C.kind !== 'rim' });
+    const eye = s.ray.origin, reach = Math.max(170, C.dist * 1.25, eye.z * 2);
+    if (h ? h.t === 'floor' && Math.hypot(s.point.x - eye.x, s.point.y - eye.y) > reach : !s.point && s.ray.direction.z < 0.14) { // the far meadow, or just above it: on the grass, no further than your arm
+      const q = s.ray.direction, k = reach / (Math.hypot(q.x, q.y) || 1), p = { x: Math.min(FLOOR.x1, Math.max(FLOOR.x0, snapP(eye.x + q.x * k))), y: Math.min(FLOOR.y1, Math.max(FLOOR.y0, snapP(eye.y + q.y * k))), z: FLOOR.z };
+      s = { ray: s.ray, distance: reach, point: p, normal: { x: 0, y: 0, z: 1 } };
+      h = { t: 'floor', n: 'z', x: p.x, z: p.y, layer: 0, sgn: 1, d: 0 };
+    }
     const key = JSON.stringify([h && [h.n, h.x, h.z, h.layer, h.sgn, h.t], h && !C.own ? 0 : s.point ? [snapP(s.point.x), snapP(s.point.y), snapP(s.point.z), s.id, Math.round(s.normal.x), Math.round(s.normal.y), Math.round(s.normal.z)] : [s.ray.direction, s.ray.origin].flatMap((v) => v.toArray().map((q) => Math.round(q * 40)))]);
     if (key === C.key) return;
+    C.moved = true;
     C.key = key; C.socket = null; C.onto = h ? h.part || h.servo || null : S.doc.parts.find((p) => p.id === s.id) || null;
     restore();
     C.shift = [0, 0, 0];
@@ -182,7 +241,24 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       C.shift = d;
     }
     makeRoom();
-    assess();
+    show();
+  }
+  // Taken and not moved yet: it stays put, and if you turn it, it keeps lying on the same side.
+  function stay(g) {
+    if (C.key === 'here') return;
+    C.key = 'here'; C.socket = null; C.onto = g.to === 'G' ? null : g.to;
+    if (C.moved) {
+      restore();
+      const b = boundsNow(), d = [0, 0, 0];
+      if (g.k >= 0) { const q = g.face - (g.sgn > 0 ? b.min[g.k] : b.max[g.k]); d[g.k] = C.kind === 'beam' ? q : snapP(q); }
+      for (const o of C.items) shiftItem(o, d);
+      C.shift = d;
+      makeRoom();
+    }
+    show(!C.moved); // it was fine there before you touched it
+  }
+  function show(fine = false) {
+    assess(fine);
     view.rebuild(S.doc);
     if (C.spun) { view.glideTurn(C.parts.map((p) => p.id), ...C.spun, xyz(holdPoint())); C.spun = null; }
     paint();
@@ -212,12 +288,12 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   }
 
   // Does it fit here, and what will it stick to? C.link = {a, to, how, p, k}
-  function assess() {
+  function assess(fine = false) {
     const h = C.socket;
-    C.bad = scan(C.kind === 'rim' && !!h)() || (C.kind === 'wheel' && !h);
+    C.bad = !fine && (scan(C.kind === 'rim' && !!h)() || (C.kind === 'wheel' && !h));
     C.link = null;
     if (C.bad) return;
-    if (C.kind === 'wheel') { C.link = { how: 'mount', to: h.part || 'G' }; return; }
+    if (C.kind === 'wheel') { C.link = { how: 'mount', to: (h || mountOf(S.doc, C.main)).part || 'G' }; return; }
     if (C.kind === 'servo' && shaftMembers(S.doc, C.main).some((p) => !C.ids.has(p.id))) { C.link = { how: 'shaft', to: shaftMembers(S.doc, C.main).find((p) => !C.ids.has(p.id)) }; return; }
     if (h?.t === 'shaft') { C.link = { how: 'shaft', to: h.servo }; return; }
     if (h && C.kind === 'rim') { C.link = { how: 'axle', to: h.part }; return; }
@@ -264,6 +340,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     C.a0 = { ...at }; C.shift = [0, 0, 0];
     if (!rotateItems(S.doc, C.items, k, deg, xyz(at))) { restore(); C.key = ''; return null; }
     keep();
+    C.moved = true;
     if (how !== 'roll' || C.kind !== 'beam') C.own = true;
     C.spun = [k, deg]; C.key = '';
     return k;
@@ -361,6 +438,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   // Leave it here. False if it cannot stay (and you keep holding it).
   function drop() {
     if (!C) return false;
+    if (C.grip?.still && !C.moved) { const ids = [...C.ids]; cancel(); return { ids, link: null, back: true }; } // nothing changed: just as it was
     if (C.bad) { toast(C.kind === 'wheel' ? 'Va montata su un foro: guarda un foro libero.' : 'Qui non ci sta: c\'è già un altro pezzo.'); return false; }
     const { socket: h, kind, main, link } = C;
     const out = { ids: [...C.ids], link };
