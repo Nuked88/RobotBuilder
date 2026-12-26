@@ -12,7 +12,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { SUN, Finish, mirror, uni } from './look.js';
-import { softBox, moved, Solid, canvas, texture, relief } from './shapes.js';
+import { softBox, soft, box, rod, once, moved, Solid, canvas, texture, relief } from './shapes.js';
 import { Cord, CORD_R, ease, coil, reelOn, lengthOf, setThin } from './cord.js';
 
 // [finishing passes, share of the screen's sharpness, size of the shadow map]
@@ -63,6 +63,15 @@ export class View {
 
     this.scene.environment = this.mirror = mirror(r);
     this.scene.environmentIntensity = 0.3;
+    // The graphics card can be taken away (sleep, a driver update). What the page has in its memory
+    // comes back by itself, what was drawn on the card once has to be drawn again.
+    r.domElement.addEventListener('webglcontextrestored', () => {
+      const had = scene.environment;
+      this.mirror = mirror(r);
+      if (had) scene.environment = this.mirror;
+      this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+      this.onRestored?.();
+    });
     this.buildGround();
     this.world = new THREE.Group();
     scene.add(this.world);
@@ -411,8 +420,8 @@ export class View {
   magnetMeshes(p) {
     const g = new THREE.Group(), k = p.s.indexOf(Math.min(...p.s)), w = Math.min(...p.s.filter((_, i) => i !== k)) * P, h = p.s[k] * P;
     const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.32 }), steel = new THREE.MeshStandardMaterial({ color: '#7b828d', roughness: 0.32, metalness: 0.9 }), copper = new THREE.MeshStandardMaterial({ color: '#e89a55', roughness: 0.25, metalness: 1 });
-    const cyl = (r, t, m) => { const q = new THREE.Mesh(this.discGeo ||= new THREE.CylinderGeometry(1, 1, 1, 40), m); q.scale.set(r, t, r); g.add(q); return q; };
-    const plate = new Solid(softBox(w - 0.3, h - 1.8, w - 0.3, 0.5), steel); g.add(plate);
+    const cyl = (r, t, m) => { const q = new THREE.Mesh(this.discGeo ||= rod(1, 1, 1, 40), m); q.scale.set(r, t, r); g.add(q); return q; };
+    const plate = new Solid(soft(w - 0.3, h - 1.8, w - 0.3, 0.5), steel); g.add(plate);
     cyl(w / 2 - 1.8, h - 0.4, mat); cyl(w / 2 - 5, h - 0.3, steel); cyl(w / 2 - 6.4, h - 0.2, copper);
     const halo = cyl(w / 2 + 1.6, h + 2.4, this.haloMat ||= new THREE.MeshBasicMaterial({ color: 0x55d8ff, transparent: true, opacity: 0.42, depthWrite: false }));
     halo.visible = false; halo.raycast = () => {}; halo.userData.flat = true;
@@ -495,38 +504,38 @@ export class View {
     const metal = new THREE.MeshStandardMaterial({ color: 0xd5dae1, roughness: 0.24, metalness: 0.95 }), dark = new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.5 });
     const X = b.h[0] * 2, L = b.h[1] * 2, Z = b.h[2] * 2, front = b.c[1] - b.h[1], add = (m, x, y, z) => { m.position.set(x, y, z); body.add(m); return m; };
     if (sp.name === 'N20') { // a brass gearbox, a steel can, a black cap
-      add(new Solid(softBox(X, 9, Z, 0.4), mat), b.c[0], front + 4.5, 0);
-      add(new Solid(softBox(X - 0.6, L - 10.5, Z - 0.6, 2.4), metal), b.c[0], front + 9 + (L - 10.5) / 2, 0);
-      add(new THREE.Mesh(new THREE.CylinderGeometry(Z * 0.4, Z * 0.4, 1.5, 24), dark), b.c[0], front + L - 0.75, 0);
-      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.6), front - 0.2, z * (Z / 2 - 1.6));
+      add(new Solid(soft(X, 9, Z, 0.4), mat), b.c[0], front + 4.5, 0);
+      add(new Solid(soft(X - 0.6, L - 10.5, Z - 0.6, 2.4), metal), b.c[0], front + 9 + (L - 10.5) / 2, 0);
+      add(new THREE.Mesh(rod(Z * 0.4, Z * 0.4, 1.5, 24), dark), b.c[0], front + L - 0.75, 0);
+      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(rod(0.9, 0.9, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.6), front - 0.2, z * (Z / 2 - 1.6));
     } else {
       // two halves with a thin gap, a lid of another colour, four screws that hold it
-      add(new Solid(softBox(X, L, Z, 0.7), mat), b.c[0], b.c[1], 0);
-      add(new Solid(softBox(X + 0.12, 0.35, Z + 0.12, 0.1), dark), b.c[0], front + L * 0.72, 0);
-      add(new Solid(softBox(X + 0.16, 1.4, Z + 0.16, 0.5), topMat), b.c[0], front + 0.6, 0);
-      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.9), front - 0.25, z * (Z / 2 - 1.9));
+      add(new Solid(soft(X, L, Z, 0.7), mat), b.c[0], b.c[1], 0);
+      add(new Solid(soft(X + 0.12, 0.35, Z + 0.12, 0.1), dark), b.c[0], front + L * 0.72, 0);
+      add(new Solid(soft(X + 0.16, 1.4, Z + 0.16, 0.5), topMat), b.c[0], front + 0.6, 0);
+      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(rod(1, 1, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.9), front - 0.25, z * (Z / 2 - 1.9));
       if (!sp.spin) {
         const reach = sp.body[1] * 0.85, at = X / 2 + reach / 4;
-        add(new Solid(softBox(X + reach, 2.4, Z, 0.5), mat), b.c[0], front + 5.5, 0);
-        for (const x of [1, -1]) for (const z of sp.body[1] > 15 ? [1, -1] : [0]) add(new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 2.6, 18), dark), b.c[0] + x * at, front + 5.5, z * Z * 0.25);
+        add(new Solid(soft(X + reach, 2.4, Z, 0.5), mat), b.c[0], front + 5.5, 0);
+        for (const x of [1, -1]) for (const z of sp.body[1] > 15 ? [1, -1] : [0]) add(new THREE.Mesh(rod(1.35, 1.35, 2.6, 18), dark), b.c[0] + x * at, front + 5.5, z * Z * 0.25);
       }
     }
-    add(new THREE.Mesh(new THREE.CylinderGeometry(b.h[2] * 0.86, b.h[2] * 0.92, SERVO_GAP + 0.9, 32), topMat), 0, front - (SERVO_GAP + 0.9) / 2 + 1.2, 0);
+    add(new THREE.Mesh(rod(b.h[2] * 0.86, b.h[2] * 0.92, SERVO_GAP + 0.9, 32), topMat), 0, front - (SERVO_GAP + 0.9) / 2 + 1.2, 0);
     for (const side of [1, -1]) {
-      const lab = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(b.h[0] * 1.5, 26), Math.min(b.h[0] * 1.5, 26) * 0.3125), new THREE.MeshStandardMaterial({ map: this.labelTexture(sp.name), roughness: 0.45 }));
+      const lab = new THREE.Mesh(once(`label ${b.h[0]}`, () => new THREE.PlaneGeometry(Math.min(b.h[0] * 1.5, 26), Math.min(b.h[0] * 1.5, 26) * 0.3125)), new THREE.MeshStandardMaterial({ map: this.labelTexture(sp.name), roughness: 0.45 }));
       lab.position.set(b.c[0], b.c[1] + b.h[1] * (sp.name === 'N20' ? 0.4 : 0.12), side * (b.h[2] + (sp.name === 'N20' ? -0.24 : 0.1)));
       lab.rotation.set(0, side === 1 ? 0 : Math.PI, Math.PI);
       lab.userData.flat = true;
       body.add(lab);
     }
     const white = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.35 });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 0.88, HOLE_R * 0.88, LAYER + 2.4, 12), metal);
+    const shaft = new THREE.Mesh(rod(HOLE_R * 0.88, HOLE_R * 0.88, LAYER + 2.4, 12), metal);
     shaft.position.y = -0.2;
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 1.1, 28), white);
+    const disc = new THREE.Mesh(rod(5.6, 5.6, 1.1, 28), white);
     disc.position.y = LAYER / 2 + 0.55;
-    const arm = new Solid(softBox(15, 1.1, 5, 0.3), white);
+    const arm = new Solid(soft(15, 1.1, 5, 0.3), white);
     arm.position.set(3, LAYER / 2 + 0.55, 0);
-    const screw = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0x4a505a, roughness: 0.3, metalness: 0.9 }));
+    const screw = new THREE.Mesh(rod(1.5, 1.5, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0x4a505a, roughness: 0.3, metalness: 0.9 }));
     screw.position.y = -LAYER / 2 - 1.5;
     horn.add(shaft, screw);
     if (!sp.spin) horn.add(disc, arm);
@@ -735,14 +744,14 @@ export class View {
     const g = new THREE.Group();
     const color = pin.type === 'weld' ? 0xb3261e : pin.type === 'servo' ? 0x1e5bd6 : 0x6d737c;
     const mat = new THREE.MeshStandardMaterial(pin.type === 'hinge' ? { color: 0xaab1bb, roughness: 0.28, metalness: 0.9 } : { color, roughness: 0.38 });
-    const shaft = new THREE.Mesh(pin.type === 'weld' ? new THREE.BoxGeometry(HOLE_R * 1.3, len, HOLE_R * 1.3) : new THREE.CylinderGeometry(HOLE_R * 0.92, HOLE_R * 0.92, len, 20), mat);
+    const shaft = new THREE.Mesh(pin.type === 'weld' ? box(HOLE_R * 1.3, len, HOLE_R * 1.3) : rod(HOLE_R * 0.92, HOLE_R * 0.92, len, 20), mat);
     if (pin.type === 'weld') shaft.rotation.y = Math.PI / 4;
     shaft.castShadow = true;
-    const head = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 1.25, HOLE_R * 1.25, 1.0, 24), mat);
+    const head = new THREE.Mesh(rod(HOLE_R * 1.25, HOLE_R * 1.25, 1.0, 24), mat);
     head.position.y = -len / 2;
     g.add(shaft, head);
     if (pin.type === 'servo') {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(14, 6, 10), new THREE.MeshStandardMaterial({ color: 0x1e5bd6, roughness: 0.6 }));
+      const body = new THREE.Mesh(box(14, 6, 10), new THREE.MeshStandardMaterial({ color: 0x1e5bd6, roughness: 0.6 }));
       body.position.set(0, -len / 2 - 3.5, 0);
       body.castShadow = true;
       g.add(body);
@@ -758,7 +767,8 @@ export class View {
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = new THREE.Vector3(...pts[i]), d = new THREE.Vector3(...pts[i + 1]).sub(a), L = d.length();
       if (L < 0.01) continue;
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 8), mat);
+      const m = new THREE.Mesh(rod(1, 1, 1, 8), mat);
+      m.scale.set(r, L, r);
       m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.divideScalar(L));
       g.add(m);
     }
@@ -778,24 +788,24 @@ export class View {
     if (kind === 'pulley') {
       // see-through, so the strings wrapped round it stay visible; a solid rim keeps its shape readable
       const mat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.35, transparent: true, opacity: 0.5, depthWrite: false });
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w * 0.5, 32), mat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(r + 1.2, 0.45, 8, 40), new THREE.MeshStandardMaterial({ color: 0xb4bbc5, roughness: 0.3, metalness: 0.85 }));
+      const core = new THREE.Mesh(rod(r, r, w * 0.5, 32), mat);
+      const rim = new THREE.Mesh(once(`ring ${r}`, () => new THREE.TorusGeometry(r + 1.2, 0.45, 8, 40)), new THREE.MeshStandardMaterial({ color: 0xb4bbc5, roughness: 0.3, metalness: 0.85 }));
       rim.rotation.x = Math.PI / 2;
       rim.userData.keep = true;
       g.add(rim);
-      const fl1 = new THREE.Mesh(new THREE.CylinderGeometry(r + 1.2, r + 1.2, w * 0.25, 32), mat);
+      const fl1 = new THREE.Mesh(rod(r + 1.2, r + 1.2, w * 0.25, 32), mat);
       const fl2 = fl1.clone();
       fl1.position.y = w * 0.375; fl2.position.y = -w * 0.375;
-      const axle = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER, 16), new THREE.MeshStandardMaterial({ color: 0xaab1bb, roughness: 0.28, metalness: 0.9 }));
+      const axle = new THREE.Mesh(rod(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER, 16), new THREE.MeshStandardMaterial({ color: 0xaab1bb, roughness: 0.28, metalness: 0.9 }));
       axle.position.y = LAYER / 2;
       core.castShadow = false;
       g.add(core, fl1, fl2, axle);
       g.userData.mat = mat;
     } else {
       const mat = new THREE.MeshStandardMaterial({ color: 0x30343b, roughness: 0.5 });
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 32), mat);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, w + 0.4, 6), new THREE.MeshStandardMaterial({ color: 0xff9f1c, roughness: 0.4 }));
-      const box = new Solid(softBox(r * 2.6, LAYER - 1, r * 2.6, 0.7), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.45 }));
+      const drum = new THREE.Mesh(rod(r, r, w, 32), mat);
+      const cap = new THREE.Mesh(rod(r * 0.55, r * 0.55, w + 0.4, 6), new THREE.MeshStandardMaterial({ color: 0xff9f1c, roughness: 0.4 }));
+      const box = new Solid(soft(r * 2.6, LAYER - 1, r * 2.6, 0.7), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.45 }));
       box.position.y = LAYER;
       g.add(drum, cap, box);
       g.userData.mat = mat;
@@ -858,7 +868,7 @@ export class View {
       if (cord) { this.dressCord(s, line, pts, T, sim); line.visible = false; }
       else if (line.userData.cord) line.userData.cord.visible = false;
     }
-    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.userData.cord?.remove(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.geometry.dispose(); l.userData.cord?.remove(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
   }
 
   // In the world a string is a cord (cord.js): wound on the drum of its winch, round where it bends,
@@ -958,7 +968,7 @@ export class View {
     if (!winchAtStart && !winchAtEnd) { if (marks) marks.visible = false; if (line.userData.arrow) line.userData.arrow.visible = false; return; }
     const path = winchAtStart ? pts : [...pts].reverse(); // from the winch to the tied end
     if (!marks) {
-      const geo = new THREE.ConeGeometry(0.95, 2.6, 10);
+      const geo = once('mark', () => new THREE.ConeGeometry(0.95, 2.6, 10));
       const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
       marks = new THREE.InstancedMesh(geo, mat, 160);
       marks.renderOrder = 5;
@@ -1026,8 +1036,8 @@ export class View {
       this.overlay.add(mesh);
       return mesh;
     };
-    if (!ud.dots) ud.dots = mk(new THREE.SphereGeometry(1.1, 10, 8), 200, 5);
-    if (!ud.slide) ud.slide = mk(new THREE.ConeGeometry(2.5, 6.5, 14), 16, 7);
+    if (!ud.dots) ud.dots = mk(once('dot', () => new THREE.SphereGeometry(1.1, 10, 8)), 200, 5);
+    if (!ud.slide) ud.slide = mk(once('slide', () => new THREE.ConeGeometry(2.5, 6.5, 14)), 16, 7);
     ud.dots.visible = true;
     ud.dots.material.color.set(color);
     ud.slide.material.color.set(color);

@@ -6,6 +6,7 @@ import { FLOOR, P, fam, isBeam, isServo, holeWorld, solidBox, docBounds, shiftIt
 import { PLANS, SOLUTIONS, listOf, tied } from './plans.js';
 import { stringRoute } from './physics.js';
 import { challengeById } from './challenges.js';
+import { once } from './shapes.js';
 
 const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.6;
 const turnOf = (a) => (((a || 0) % 360) + 360) % 360;
@@ -143,7 +144,7 @@ export function createGuide({ S, view, pushUndo, commit }) {
           });
           if (cur && !p.anchors) { // white edges, seen through whatever is in front
             const own = []; g.traverse((m) => { if (m.isMesh && m.visible) own.push(m); });
-            for (const m of own) { const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), line); e.raycast = () => {}; e.renderOrder = 21; m.add(e); }
+            for (const m of own) { const e = new THREE.LineSegments(once('edges ' + m.geometry.uuid, () => new THREE.EdgesGeometry(m.geometry, 30)), line); e.raycast = () => {}; e.renderOrder = 21; m.add(e); }
           }
           if (p.coll) { if (!p.anchors) view.placeWheel(g, p); } else view.placePart(g, p);
           root.add(g);
@@ -161,8 +162,8 @@ export function createGuide({ S, view, pushUndo, commit }) {
   // The rest of the string, and a ball on the point to click.
   function knotMesh(p) {
     const pts = stringRoute(S.doc, p.anchors, p.kind) || p.anchors.map((a) => anchorPos(S.doc, a)).map((q) => [q.x, q.y, q.z]);
-    const g = view.ropeMesh(pts, 0.7, now), q = anchorPos(S.doc, p.anchors[knots]), ball = new THREE.Mesh(new THREE.SphereGeometry(4.6, 20, 14), now);
-    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(5, 0), 1), line); edge.raycast = () => {}; edge.renderOrder = 21; ball.add(edge); edge.userData.keep = true;
+    const g = view.ropeMesh(pts, 0.7, now), q = anchorPos(S.doc, p.anchors[knots]), ball = new THREE.Mesh(once('knot', () => new THREE.SphereGeometry(4.6, 20, 14)), now);
+    const edge = new THREE.LineSegments(once('knot edges', () => new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(5, 0), 1)), line); edge.raycast = () => {}; edge.renderOrder = 21; ball.add(edge); edge.userData.keep = true;
     ball.position.set(q.x, q.y, q.z); g.add(ball);
     return g;
   }

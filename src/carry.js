@@ -93,7 +93,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     const o = C.main, a = xyz(C.a0), far = (t) => Math.hypot(t.at.x - a[0], t.at.y - a[1], t.at.z - a[2]);
     const mine = C.kind === 'beam' || C.kind === 'rim' ? [o] : C.parts, down = C.kind !== 'wheel' && mine.some((p) => contact(p, 'G'));
     const tie = tied.filter((t) => t.to !== 'G' && t.at && !C.ids.has(t.to.id)).sort((p, q) => (p.how === 'touch') - (q.how === 'touch') || far(p) - far(q))[0];
-    const g = { to: 'G', k: 2, sgn: 1, face: FLOOR.z, gone: 0, still: true, from: viewNow() };
+    const g = { to: 'G', k: 2, sgn: 1, face: FLOOR.z, gone: 0, still: true, from: viewNow(), eye };
     let t = [a[0], a[1], FLOOR.z];
     if (C.kind === 'wheel') t = xyz(wheelWorld(o));
     else if (tie && (!down || tie.how !== 'touch')) {
@@ -118,9 +118,11 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   }
   function viewNow() { const e = view.camera.matrixWorld.elements; return [-e[8], -e[9], -e[10], e[12], e[13], e[14]]; }
   // How far you have turned or walked since you took it, never less than before.
-  function stray(g) {
+  // With a finger it is the finger that moves, across a view that stands still.
+  function stray(g, sx, sy) {
     const v = viewNow(), q = g.from, turned = Math.acos(Math.min(1, v[0] * q[0] + v[1] * q[1] + v[2] * q[2])), walked = Math.hypot(v[3] - q[3], v[4] - q[4], v[5] - q[5]);
-    g.gone = Math.max(g.gone, turned + walked / 220);
+    const slid = (Math.hypot(sx - g.eye[0], sy - g.eye[1]) / view.size.h) * 1.2;
+    g.gone = Math.max(g.gone, turned + walked / 220 + slid);
     if (g.gone > 0.03) g.still = false;
     return g.still ? 1 : Math.max(0, 1 - (g.gone - 0.03) / g.fade);
   }
@@ -198,7 +200,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
 
   function update(sx, sy) {
     if (!C) return;
-    const g = C.grip, near = g ? stray(g) : 0;
+    const g = C.grip, near = g ? stray(g, sx, sy) : 0;
     if (g?.still) { stay(g); return; }
     // how far your arm goes, along the ground: a little further to put it on a piece
     const e = view.camera.position, reach = Math.max(170, C.dist * 1.25, e.z * 2), away = (p) => Math.hypot(p.x - e.x, p.y - e.y);

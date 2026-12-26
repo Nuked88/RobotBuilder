@@ -97,6 +97,8 @@
         <div class="wbar" id="wBar"></div>
       </div>
       <div class="wkeys" id="wKeys" aria-hidden="true"></div>
+      <div class="wstick" id="wStick" aria-hidden="true"><i></i></div>
+      <button class="wjump" id="wJump" data-code="Space">Salta</button>
       <aside class="wedit" id="wEdit" hidden role="dialog" aria-label="Impostazioni del pezzo">
         <div class="wedhead"><b>Impostazioni</b><button id="wEditClose">Chiudi (F)</button><span id="wEdHint">Clicca un altro pezzo per passare al suo.</span></div>
         <div id="wEditBody"></div>
@@ -111,7 +113,7 @@
       <div class="wover" id="wChal" hidden role="dialog" aria-label="Sfide">
         <div class="wpanel">
           <div class="dhead"><h2>Sfide</h2><button id="wChalClose">Torna al menu</button></div>
-          <p>Trovi la scena già pronta. Costruisci una macchina e falla lavorare: le mani non valgono. Se ti blocchi, H ti mostra una soluzione.</p>
+          <p id="wChalP">Trovi la scena già pronta. Costruisci una macchina e falla lavorare: le mani non valgono. Se ti blocchi, H ti mostra una soluzione.</p>
           <div class="wcards" id="wCards"></div>
           <button id="wAgain" hidden>Ricomincia da capo quella aperta</button>
         </div>
@@ -125,8 +127,26 @@
       </div>
       <div class="wover" id="wHelp" hidden role="dialog" aria-label="Tutti i tasti">
         <div class="wpanel">
-          <div class="dhead"><h2>Tutti i tasti</h2><button id="wHelpClose">Torna al menu</button></div>
-          <div class="whelp">
+          <div class="dhead"><h2 id="wHelpT">Tutti i tasti</h2><button id="wHelpClose">Torna al menu</button></div>
+          <div class="whelp fingers">
+            <section><h3>Muoverti</h3><ul>
+              <li><b>Levetta</b> per camminare e guidare, spinta ben oltre il bordo corri</li>
+              <li><b>Trascina</b> un dito sulla scena per guardarti attorno</li>
+              <li><b>Salta</b> due volte di fila per volare: poi tienilo premuto per salire</li>
+            </ul></section>
+            <section><h3>Costruire</h3><ul>
+              <li><b>Tocca</b> dove vuoi posare il pezzo che hai scelto nella barra</li>
+              <li><b>Tieni premuto e trascina</b> per allungare blocchi e travi e ingrandire le ruote</li>
+              <li><b>Mano</b>, l'ultima della barra: tieni premuto un pezzo e portalo dove vuoi</li>
+              <li><b>I bottoni</b> sopra la barra valgono per il pezzo nel mirino: gira, ribalta, rompi, impostazioni</li>
+            </ul></section>
+            <section><h3>Provare</h3><ul>
+              <li><b>Prova</b> avvia, <b>Costruisci</b> ferma</li>
+              <li><b>I tasti dei motori</b> in basso si tengono premuti, con <b>Turbo</b> vanno al massimo</li>
+              <li><b>Tieni premuto</b> un pezzo e trascinalo per tirarlo</li>
+            </ul></section>
+          </div>
+          <div class="whelp keys">
             <section><h3>Muoverti</h3><dl>
               <div><dt><kbd>W A S D</kbd></dt><dd>cammina, W due volte corri</dd></div>
               <div><dt><kbd>Mouse</kbd></dt><dd>guardati attorno</dd></div>
@@ -180,14 +200,14 @@
             <button id="wLoad">I miei progetti</button>
             <button id="wKeysBtn" class="wide">Tutti i tasti</button>
           </div>
-          <details class="wmore"><summary>Altro: grafica, mouse, esempi, vista progetto</summary>
+          <details class="wmore"><summary>Altro: grafica, sguardo, esempi, vista progetto</summary>
             <div class="wbtns">
               <button data-ex="2">Esempio: braccio</button>
               <button data-ex="0">Esempio: dito con i fili</button>
               <button id="wCad" class="wide">Vista progetto, per misure e dettagli</button>
             </div>
             <label class="wsens">Grafica <select id="wLook"><option value="auto">Automatica</option><option value="alta">Alta</option><option value="media">Media</option><option value="bassa">Leggera</option></select></label>
-            <label class="wsens">Velocità del mouse <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
+            <label class="wsens">Velocità dello sguardo <input type="range" id="wSens" min="0.3" max="2.5" step="0.1"></label>
           </details>
         </div>
       </div>

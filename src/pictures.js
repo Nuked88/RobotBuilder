@@ -4,15 +4,22 @@ import { docBounds, partPose } from './model.js';
 import { mirror } from './look.js';
 
 const cache = new Map();
+// One small studio for all of them: opening a drawing context each time is slow, and browsers allow only a few.
+let studio = null;
+function open(w, h) {
+  if (studio && !studio.r.getContext().isContextLost()) { studio.r.setSize(w, h); return studio; }
+  const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  r.setSize(w, h);
+  const sc = new THREE.Scene(), sun = new THREE.DirectionalLight(0xffffff, 1.9), sky = new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.4);
+  sun.position.set(-2, -3, 4); sky.position.set(0, 0, 1);
+  sc.add(sun, sky); sc.environment = mirror(r); sc.environmentIntensity = 0.4;
+  return (studio = { r, sc });
+}
 // sets: [{key, parts, zone, pulleys, winches, ropes}], ropes being points in mm. Returns a map key -> picture. Each is drawn once and remembered.
 export function pictures(view, sets, w = 240, h = 160) {
   const todo = sets.filter((s) => !cache.has(s.key));
   if (todo.length) {
-    const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-    r.setSize(w, h);
-    const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-w / h, w / h, 1, -1, -50, 50), sun = new THREE.DirectionalLight(0xffffff, 1.9), sky = new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.4);
-    sun.position.set(-2, -3, 4); sky.position.set(0, 0, 1);
-    sc.add(sun, sky); sc.environment = mirror(r); sc.environmentIntensity = 0.4;
+    const { r, sc } = open(w, h), cam = new THREE.OrthographicCamera(-w / h, w / h, 1, -1, -50, 50);
     cam.up.set(0, 0, 1); cam.position.set(-0.8, -1, 0.75); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
     for (let { key, parts, zone, pulleys = [], winches = [], ropes = [] } of todo) {
       const g = new THREE.Group();
@@ -41,7 +48,6 @@ export function pictures(view, sets, w = 240, h = 160) {
       sc.add(root); r.render(sc, cam); sc.remove(root);
       cache.set(key, r.domElement.toDataURL());
     }
-    r.dispose(); r.forceContextLoss();
   }
   return cache;
 }

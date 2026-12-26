@@ -96,7 +96,7 @@ const secs = (t) => `${t.toFixed(1).replace('.', ',')} s`, cm = (v) => `${String
 export const starsOf = (c, v) => '★★★☆☆'.slice(3 - starCount(c, v), 6 - starCount(c, v));
 export const result = (c, v) => (c.score ? cm(v) : secs(v));
 
-export function createGame({ S, view, panel, moveSet, onWin, onGate = () => {} }) {
+export function createGame({ S, view, panel, moveSet, onWin, onGate = () => {}, say = (t) => t }) {
   const best = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { return {}; } })();
   const root = new THREE.Group(), zone = new THREE.Group(), ghost = createGhost({ S, view, moveSet });
   root.add(zone, ghost.root);
@@ -114,7 +114,7 @@ export function createGame({ S, view, panel, moveSet, onWin, onGate = () => {} }
     // Draws the goal and keeps the score. True while a challenge is open.
     tick(now) {
       const c = game.now;
-      if (shown !== (c && c.id)) { shown = c && c.id; zone.clear(); if (c) zone.add(drawZone(c, view)); html = ''; }
+      if (shown !== (c && c.id)) { shown = c && c.id; zone.traverse((o) => { if (!o.isSprite) o.geometry?.dispose(); }); zone.clear(); if (c) zone.add(drawZone(c, view)); html = ''; }
       if (!c) { run = null; return false; }
       let done = false, body, gate = 0;
       const rec = best[c.id];
@@ -140,6 +140,7 @@ export function createGame({ S, view, panel, moveSet, onWin, onGate = () => {} }
         }
       } else if (last?.id === c.id) body = wonText(c, last) + '<small>Cambia la macchina e premi P per fare meglio, oppure scegli un\'altra sfida dal menu (Esc).</small>';
       else body = `<b>Sfida: ${c.name}</b><span>${c.goal}</span><small>${c.tip}</small><small>${rec === undefined ? 'P per provarla. H se vuoi vedere una macchina che ci riesce.' : `Il tuo record: ${result(c, rec)} ${starsOf(c, rec)}. ${nextStar(c, rec)}${c.moving ? ' Il fantasma azzurro è il tuo giro migliore.' : ''}`}</small>`;
+      body = say(body);
       if (body !== html) { html = body; panel.innerHTML = body; panel.dataset.i = ''; }
       panel.hidden = false;
       const gates = zone.children[0]?.userData.gates || [], at = run ? gate : 0;

@@ -191,12 +191,26 @@ button.primary { background: var(--accent); color: var(--accent-ink); border-col
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .dhead { display: flex; justify-content: space-between; align-items: center; }
 .muted { color: var(--muted); margin: 0; font-size: 13px; }
-.projlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.projlist li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); }
-.projlist li.cur { border-color: var(--accent); }
-.projlist .pn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.projlist .pd { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
-.projlist button { padding: 5px 9px; font-size: 12.5px; }
+.projlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.projlist .empty { grid-column: 1 / -1; padding: 14px 2px; }
+.pcard { position: relative; display: grid; align-content: end; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--bg); min-height: 96px; }
+.pcard.cur { outline: 2px solid var(--accent); }
+.pcard .pick { display: grid; align-content: end; justify-items: center; gap: 2px; height: 100%; border: 0; border-radius: 0; background: none; padding: 4px 6px 6px; min-height: 0; font-weight: 500; font-size: 12.5px; }
+.pcard .pick img { width: 100%; aspect-ratio: 3 / 2; } .pcard .pick img.none { visibility: hidden; } .pcard .pick span { color: var(--muted); }
+.pcard input { min-width: 0; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--raised); color: inherit; font: 600 14px var(--font-ui, inherit); padding: 8px; text-align: center; text-overflow: ellipsis; }
+.pcard input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pcard .del { position: absolute; right: 2px; top: 2px; min-height: 0; width: 30px; height: 30px; padding: 0; font-size: 19px; line-height: 1; border: 0; background: none; color: var(--muted); } .pcard .del:hover { background: #c0392b; color: #fff; }
+.pcard.gone { align-content: center; justify-items: center; gap: 8px; padding: 10px; font-size: 13.5px; text-align: center; }
+#projDialog .card { max-width: 860px; }
+/* in the game it looks like the other panels of the game */
+.inworld .dialog { background: rgb(10 16 26 / .6); }
+.inworld .dialog .card { background: #2b313a; color: #fff; border: 2px solid; border-color: #6d7784 #171b21 #171b21 #6d7784; border-radius: 0; padding: 16px 18px; } .inworld .dialog h2 { font-size: 22px; color: #fff; text-transform: none; letter-spacing: 0; } .inworld .dialog .muted { color: #c6cdd7; font-size: 14px; }
+.inworld .dialog button { color: #fff; background: #626b78; border: 2px solid; border-color: #939dab #3a414b #3a414b #939dab; border-radius: 3px; font-weight: 600; min-height: 44px; }
+.inworld .dialog button:is(:hover, :focus-visible) { background: #3f6fb8; } .inworld .dialog .primary { background: #2f8f4e; border-color: #6cc487 #1c5a30 #1c5a30 #6cc487; } .inworld .dialog .primary:hover { background: #38a65c; }
+.inworld .pcard { background: #434b57; border: 2px solid; border-color: #939dab #3a414b #3a414b #939dab; border-radius: 0; } .inworld .pcard.cur { outline: 3px solid #ffd24a; }
+.inworld .dialog .pcard .pick { border: 0; border-radius: 0; background: none; } .inworld .dialog .pcard .pick:is(:hover, :focus-visible) { background: #3f6fb8; } .inworld .pcard .pick span { color: #dfe5ec; }
+.inworld .pcard input { background: #2b313a; color: #fff; border-top: 2px solid #3a414b; } .inworld .pcard input:focus { outline-color: #ffd24a; }
+.inworld .dialog .pcard .del { min-height: 0; border: 0; background: rgb(12 15 20 / .55); color: #fff; } .inworld .dialog .pcard .del:hover { background: #c0392b; }
 .toast { animation: rise .18s ease-out; position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 9px 14px; border-radius: 8px; z-index: 50; font-size: 13.5px; }
 .loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; z-index: 60; color: #fff; text-shadow: 0 2px 0 rgb(0 0 0 / .3); background: linear-gradient(#5c99ee, #c2def8 74%, #6aa742 74%, #5b9638); }
 .loading b { font-size: clamp(30px, 6vw, 44px); font-weight: 800; font-stretch: 118%; letter-spacing: -.02em; line-height: 1.1; }
@@ -405,3 +419,34 @@ section[hidden] + .whenempty { display: block; }
 .world button:active { translate: 0 1px; filter: brightness(.92); }
 .world button:focus-visible { outline: 3px solid #ffd24a; outline-offset: 1px; }
 .wquest { animation: fade .2s ease-out; }
+
+/* playing with the fingers */
+.wstick, .wjump { display: none; }
+.whelp.fingers { display: none; } .whelp ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; line-height: 1.35; } .whelp li b { color: #ffd24a; }
+.world[data-touch] .whelp.keys { display: none; } .world[data-touch] .whelp.fingers { display: grid; }
+.world[data-touch] { touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; } .world[data-touch] .wover, .world[data-touch] .wedit { touch-action: pan-y; }
+.world[data-touch][data-state="play"] :is(.wstick, .wjump) { display: grid; place-items: center; position: absolute; pointer-events: auto; touch-action: none; }
+.world .wstick { left: max(18px, env(safe-area-inset-left, 0px)); bottom: var(--pads); width: 124px; height: 124px; border-radius: 50%; background: rgb(12 15 20 / .38); border: 2px solid rgb(255 255 255 / .5); }
+.wstick i { width: 54px; height: 54px; border-radius: 50%; background: rgb(255 255 255 / .82); box-shadow: 0 2px 6px rgb(0 0 0 / .4); }
+.world .wjump { right: max(18px, env(safe-area-inset-right, 0px)); bottom: calc(var(--pads) + 16px); width: 84px; height: 84px; border-radius: 50%; background: rgb(12 15 20 / .5); border: 2px solid rgb(255 255 255 / .5); font-size: 15px; }
+.world[data-touch] { --pads: 26px; }
+.world[data-touch] .wkeys { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; padding: 0; background: none; right: max(10px, env(safe-area-inset-right, 0px)); top: max(10px, env(safe-area-inset-top, 0px)); max-width: calc(100% - 270px); }
+.world[data-touch] :is(.wkeys, .wdo) button { pointer-events: auto; touch-action: none; min-height: 42px; padding: 6px 12px; font-size: 14px; background: rgb(48 56 68 / .82); border: 1px solid rgb(255 255 255 / .35); border-radius: 8px; }
+.world[data-touch] :is(.wkeys, .wdo) button:active, .world[data-touch] button.on { background: #ffd24a; color: #16181c; }
+.world[data-touch] .wquest { left: max(10px, env(safe-area-inset-left, 0px)); top: max(10px, env(safe-area-inset-top, 0px)); width: 244px; font-size: 14px; padding: 9px 12px; }
+.world[data-touch] #wTip { background: none; padding: 0; display: grid; justify-items: center; gap: 6px; }
+.world[data-touch] #wTip .wtap { white-space: normal; text-align: center; background: rgb(12 15 20 / .72); padding: 5px 12px; border-radius: 8px; font-size: 14px; }
+.wdo { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; } .wdo:empty { display: none; }
+.world[data-touch] .wbar { flex-wrap: nowrap; pointer-events: auto; touch-action: none; } .world[data-touch] .ws { width: min(54px, calc((100vw - 34px) / 10)); height: min(54px, calc((100vw - 34px) / 10)); } .world[data-touch] .ws.palm { margin-left: 4px; } .world[data-touch] .ws.step { margin-right: 4px; } .world[data-touch] .ws kbd { display: none; }
+.world[data-touch] .wbar.motors { flex-wrap: wrap; } .world[data-touch] .wm { width: 150px; padding: 6px 8px; } .world[data-touch] .wm kbd { flex: 1; font-size: 17px; padding: 10px 6px; touch-action: none; } .world[data-touch] .wm small { font-size: 0; }
+.world[data-touch] .whud { padding: 0 8px; }
+@media (min-aspect-ratio: 1/1) { .world[data-touch] .waim { top: auto; bottom: calc(50% + 22px); } .world[data-touch] .wbar:has(.step) .ws { width: min(46px, calc((100vw - 320px) / 11)); height: min(46px, calc((100vw - 320px) / 11)); } .world[data-touch] .whud { left: 158px; right: 118px; } .world[data-touch] .ws { width: min(50px, calc((100vw - 310px) / 10)); height: min(50px, calc((100vw - 310px) / 10)); } }
+@media (max-aspect-ratio: 1/1) {
+  .world[data-touch] { --pads: calc(100vw / 10 + 128px); }
+  .world[data-touch] .wkeys { left: 10px; max-width: none; justify-content: end; } .world[data-touch] .wkeys button { padding: 6px 9px; font-size: 13px; }
+  .world[data-touch] .wbar:has(.step) .ws { width: calc((100vw - 42px) / 11); height: calc((100vw - 42px) / 11); }
+  .world[data-touch] .wquest { top: 62px; right: 10px; width: auto; }
+  .world[data-touch] .wtip { min-height: 100px; align-content: end; }
+  .world[data-touch][data-run] { --pads: 250px; }
+}
+.world[data-touch] .wover { padding: 12px; } .inworld:has(.world[data-touch]) .toast { max-width: calc(100% - 24px); width: max-content; font-size: 14px; top: 62px; }

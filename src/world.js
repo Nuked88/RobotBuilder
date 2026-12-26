@@ -21,7 +21,8 @@ import { createRide } from './driver.js';
 import { PLANS, SOLUTIONS, planDoc } from './plans.js';
 import { stringRoute } from './physics.js';
 import { mirror } from './look.js';
-import { softBox } from './shapes.js';
+import { soft, rod, once } from './shapes.js';
+import { createTouch, forTouch, buttonsOf } from './touch.js';
 import { createDust, GRASS } from './dust.js';
 
 const LS = 'robotbuilder.world.v1';
@@ -74,8 +75,11 @@ export function createWorld(api) {
   let env = null, aim = null, lastAim = null, lastSpace = 0, lastW = 0, press = null, breaking = 0, ghostT = 0, swing = 0, placed = 0, turned = false, spunOne = false, ownUnlock = false;
   let spin = null, spun = null, newFrom = 0; // R held down; the piece being turned where it stands; first id of what is being placed
   const cues = createCues();
-  const shift = () => w.keys.has('ShiftLeft') || w.keys.has('ShiftRight');
-  const cx = () => view.size.w / 2, cy = () => view.size.h / 2;
+  const shift = () => w.turbo || w.keys.has('ShiftLeft') || w.keys.has('ShiftRight');
+  // Where you point: the middle of the view, or the finger that is touching something.
+  let finger = null;
+  const cx = () => (finger ? finger.x : view.size.w / 2), cy = () => (finger ? finger.y : view.size.h / 2);
+  const say = (t) => (w.touch ? forTouch(t) : t);
   const item = () => ITEMS.get(w.step) || ITEMS.get(bar[w.slot]); // while a guide is open: what the next piece needs
   const running = () => S.mode === 'run';
   const handy = () => !w.step && w.slot === HAND; // the bare hand: it takes, and never breaks anything
@@ -122,7 +126,7 @@ export function createWorld(api) {
   const dust = createDust({ S, view }), burst = dust.burst;
 
   // ---------------------------------------------------------------- challenges
-  const game = createGame({ S, view, panel: $('wQuest'), moveSet: api.moveSet, onWin() {
+  const game = createGame({ S, view, panel: $('wQuest'), moveSet: api.moveSet, say: (t) => say(t), onWin() {
     [660, 880, 990, 1320].forEach((f, i) => sound('note', i * 0.13, f));
     const at = view.camera.position.clone().addScaledVector(aimVec(), 60);
     for (const c of ['#ffd24a', '#e0453a', '#3d8bff', '#46c26a', '#ffffff']) burst(at, c, 16);
@@ -194,11 +198,11 @@ export function createWorld(api) {
     else if (it.tool === 'string') {
       const pts = [], el = it.kind === 'elastic';
       for (let i = 0; i <= 120; i++) { const t = i / 120, a = t * Math.PI * (el ? 16 : 10); pts.push(el ? new THREE.Vector3(Math.cos(a) * 2.4, Math.sin(a) * 2.4, (t - 0.5) * 17) : new THREE.Vector3(Math.cos(a) * 6.2, (t - 0.5) * 8, Math.sin(a) * 6.2)); }
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 260, el ? 0.55 : 0.75, 6), std(el ? '#2f9e44' : '#e8590c')));
-      if (!el) g.add(new THREE.Mesh(new THREE.CylinderGeometry(5.4, 5.4, 11, 20), std('#d9b98a')));
+      g.add(new THREE.Mesh(once(`coil ${el}`, () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 260, el ? 0.55 : 0.75, 6)), std(el ? '#2f9e44' : '#e8590c')));
+      if (!el) g.add(new THREE.Mesh(rod(5.4, 5.4, 11, 20), std('#d9b98a')));
       size = 17;
     } else { // the hand: a work glove
-      const add = (w, d, h, x, z, color = '#f2b51c', lean = 0) => { const m = new THREE.Mesh(softBox(w, d, h, 0.7), std(color)); m.position.set(x, 0, z); m.rotation.y = lean; g.add(m); };
+      const add = (w, d, h, x, z, color = '#f2b51c', lean = 0) => { const m = new THREE.Mesh(soft(w, d, h, 0.7), std(color)); m.position.set(x, 0, z); m.rotation.y = lean; g.add(m); };
       add(13, 5.4, 12, 0, 0); add(10.6, 6.2, 5, 0, -8, '#2b2f36');
       [8, 10, 9.4, 7].forEach((h, i) => add(2.9, 4.6, h, -4.95 + i * 3.3, 5.6 + h / 2));
       add(3.2, 4.6, 9.5, -8.3, 1.6, '#f2b51c', -0.6);
@@ -298,11 +302,12 @@ export function createWorld(api) {
     return list;
   }
   function movePlayer(dt) {
-    const K = w.keys, f = (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0), r = (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0);
+    const K = w.keys, f = touch.stick.y + (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0), r = touch.stick.x + (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0);
     if (f <= 0) w.sprint = false;
+    if (touch.stick.far) w.sprint = true;
     const sneak = K.has('ShiftLeft') || K.has('ShiftRight');
     const speed = w.fly ? (w.sprint ? 330 : 165) : (w.sprint ? 150 : sneak ? 34 : 88);
-    const L = Math.hypot(f, r) || 1, s = Math.sin(w.yaw), c = Math.cos(w.yaw);
+    const L = Math.max(1, Math.hypot(f, r)), s = Math.sin(w.yaw), c = Math.cos(w.yaw);
     const tx = ((s * f + c * r) / L) * speed, ty = ((c * f - s * r) / L) * speed, a = 1 - Math.exp(-dt * (w.ground || w.fly ? 14 : 5));
     w.vel.x += (tx - w.vel.x) * a; w.vel.y += (ty - w.vel.y) * a;
     if (w.fly) w.vel.z += (((K.has('Space') ? 1 : 0) - (sneak ? 1 : 0)) * 130 - w.vel.z) * a;
@@ -417,13 +422,13 @@ export function createWorld(api) {
     for (const n of sceneTree(S.doc).loose) { const l = walk(n, []); if (!l.some((id) => rolls.has(id))) l.forEach((id) => loose.add(id)); }
   }
   function showAim() {
-    const label = (t, cls = '') => { const el = $('wAim'); if (el.textContent !== t) el.textContent = t; el.className = 'waim ' + cls; };
+    const label = (t, cls = '') => { const el = $('wAim'); t = say(t); if (el.textContent !== t) el.textContent = t; el.className = 'waim ' + cls; };
     frame.visible = false;
     if (ride.on) { aim = null; label(''); drawTip(); return; }
     if (S.nodeDrag) { // a point of a string follows your eyes, once you look somewhere else
       const d = S.nodeDrag;
       aim = null; outline.visible = patch.visible = false; api.setHover(null);
-      if (!d.moved && Math.hypot(short(w.yaw - d.yaw), w.pitch - d.pitch) > 0.03) d.moved = true;
+      if (!d.moved && strayed(d) > 0.03) d.moved = true;
       api.updateNodeDrag(cx(), cy());
       label(d.text, d.bad ? 'bad' : d.warn ? 'warn' : d.cand ? 'ok' : '');
       drawTip();
@@ -505,7 +510,11 @@ export function createWorld(api) {
     for (const l of [S.doc.parts, S.doc.pins, S.doc.pulleys, S.doc.winches]) for (const o of l) if (o.id >= newFrom) { view.pop(o.id); if (l === S.doc.parts) dust.settle(docBounds({ parts: [o], pulleys: [], winches: [] }), o.color); }
     newFrom = S.doc.nextId;
   }
-  const aimVec = () => new THREE.Vector3(Math.sin(w.yaw) * Math.cos(w.pitch), Math.cos(w.yaw) * Math.cos(w.pitch), Math.sin(w.pitch));
+  const aimVec = () => (finger ? new THREE.Vector3((cx() / view.size.w) * 2 - 1, 1 - (cy() / view.size.h) * 2, 0.5).unproject(view.camera).sub(view.camera.position).normalize()
+    : new THREE.Vector3(Math.sin(w.yaw) * Math.cos(w.pitch), Math.cos(w.yaw) * Math.cos(w.pitch), Math.sin(w.pitch)));
+  // The same as two angles, and how far it has turned since a gesture began.
+  const gaze = () => { if (!finger) return { yaw: w.yaw, pitch: w.pitch }; const v = aimVec(); return { yaw: Math.atan2(v.x, v.y), pitch: Math.asin(v.z) }; };
+  const strayed = (from) => { const g = gaze(); return Math.hypot(short(g.yaw - from.yaw), g.pitch - from.pitch); };
 
   // When the button really moved, not when a slow frame lets us hear of it: a quick click must stay a click.
   let when = 0;
@@ -516,7 +525,7 @@ export function createWorld(api) {
     if (guide.target && (w.step || guideAim())) { press = null; if (guideAim()) placeNext(); else { sound('no'); api.toast('Il prossimo pezzo va sulla sagoma azzurra: guardala e clicca.'); } return; }
     const it = item(), n = count(), x = cx(), y = cy();
     newFrom = S.doc.nextId; spun = null;
-    press = { t: when, yaw: w.yaw, pitch: w.pitch, n };
+    press = { t: when, ...gaze(), n };
     if (it.toy) {
       press = null;
       const c = api.blockCellAt(x, y);
@@ -625,20 +634,21 @@ export function createWorld(api) {
     if (!s) { guideHtml = ''; did.i = null; if (w.step) { w.step = null; useItem(); holdItem(); drawBar(); drawTip(); } return false; }
     const own = s.have.filter((p, k) => p && (s.parts[k].coll === 'winches' || (!s.parts[k].coll && isServo(p)))), all = api.motors();
     const pull = all.find((m) => m.kind === 'magnet' && s.have.some((p) => p?.id === m.id));
-    const say = (t) => t.replace('{m}', letter(pull?.keys[0]) || 'il suo tasto').replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
+    const told1 = (t) => t.replace('{m}', letter(pull?.keys[0]) || 'il suo tasto').replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
     if (!running() && s.i !== did.i) { did.i = s.i; w.step = s.next ? itemFor(s.next) : null; if (w.step && !ITEMS.has(w.step)) w.step = bar[0]; useItem(); holdItem(); drawBar(); drawTip(); }
     if (s.knots && !running() && w.step) { if (now - ropeT > 33) { ropeT = now; view.showRoute(guide.rope(), '#ff7a35', true); } } else if (ropeT) { ropeT = 0; view.showRoute(null); }
-    if (challenge && running()) { game.hint = s.next ? '' : say(s.plan.how); guideHtml = ''; return false; }
+    if (challenge && running()) { game.hint = s.next ? '' : told1(s.plan.how); guideHtml = ''; return false; }
     let body;
     if (s.next) body = `<b>${s.plan.name}<em>${s.i + 1} di ${s.total}</em></b><span>${s.note}</span><i class="wprog"><u style="width:${(s.i / s.total) * 100}%"></u></i><small>Clicca sulla ${s.next.anchors ? 'pallina' : 'sagoma'} azzurra. H chiude la guida.</small>`;
-    else if (s.plan.how) body = `<b>Pronta!</b><span>${say(s.plan.how)}</span><small>Poi prova a farne una tua, migliore. H chiude la guida.</small>`;
+    else if (s.plan.how) body = `<b>Pronta!</b><span>${told1(s.plan.how)}</span><small>Poi prova a farne una tua, migliore. H chiude la guida.</small>`;
     else {
       const steps = s.plan.then;
       while (did.step < steps.length && steps[did.step][1](guideCtx())) { did.step++; sound('done'); if (did.step === steps.length) { did.end = now + 9000; [660, 880, 990, 1320].forEach((f, i) => sound('note', i * 0.13, f)); const at = view.camera.position.clone().addScaledVector(aimVec(), 60); for (const c of ['#ffd24a', '#e0453a', '#3d8bff', '#46c26a']) burst(at, c, 14); } }
-      if (did.step < steps.length) body = `<b>${s.plan.name}<em>${did.step + 1} di ${steps.length}</em></b><span>${say(steps[did.step][0])}</span>`;
+      if (did.step < steps.length) body = `<b>${s.plan.name}<em>${did.step + 1} di ${steps.length}</em></b><span>${told1(steps[did.step][0])}</span>`;
       else if (now < did.end || !did.end) body = `<b class="won">L'hai fatta tu!</b><span>${s.plan.after}</span>`;
       else { closeGuide(); return false; }
     }
+    body = say(body);
     if (body !== guideHtml || el.dataset.i !== 'g') { guideHtml = body; el.innerHTML = body; el.dataset.i = 'g'; game.redraw(); }
     el.hidden = false;
     return true;
@@ -666,7 +676,7 @@ export function createWorld(api) {
   }
   // How far you have looked away since you pressed, in sizes: up or to a side makes it bigger, down smaller.
   function rimSteps() {
-    const far = S.rimDraft.far, dx = Math.abs(short(w.yaw - press.yaw)) * far, dy = (w.pitch - press.pitch) * far, g = Math.hypot(dx, Math.max(dy, 0)) + Math.min(dy, 0);
+    const at = gaze(), far = S.rimDraft.far, dx = Math.abs(short(at.yaw - press.yaw)) * far, dy = (at.pitch - press.pitch) * far, g = Math.hypot(dx, Math.max(dy, 0)) + Math.min(dy, 0);
     return Math.sign(g) * Math.floor((Math.abs(g) + 2) / 10);
   }
 
@@ -674,7 +684,7 @@ export function createWorld(api) {
   function takeNode() {
     if (!S.strand) api.aimStrand(aim.id, aim.point);
     if (!api.takeNode()) return false;
-    Object.assign(S.nodeDrag, { yaw: w.yaw, pitch: w.pitch });
+    Object.assign(S.nodeDrag, gaze());
     outline.visible = frame.visible = false; api.setHover(null); spun = null;
     sound('pick'); drawTip();
     return true;
@@ -700,7 +710,7 @@ export function createWorld(api) {
     while (stepBack()) { /* drop what was half drawn */ }
     outline.visible = frame.visible = false; api.setHover(null);
     leant = copy ? null : api.leaning();
-    if (!api.carry.start(at.id, { whole, copy, point: at.point || null, eye: copy ? null : [cx(), cy()] })) return false;
+    if (!api.carry.start(at.id, { whole, copy, point: at.point || null, eye: copy ? null : finger?.tap ? [view.size.w / 2, view.size.h / 2] : [cx(), cy()] })) return false;
     spun = null; api.updateGhost(cx(), cy());
     if (S.carry.freed && at.point) { burst(at.point, '#63e06a', 7); sound('pop'); } else sound('pick');
     drawTip();
@@ -724,9 +734,9 @@ export function createWorld(api) {
     if (S.drag && (!press || when - press.t > 260)) { letGo(); return; } // a short click keeps hold of it
     if (S.drag) return;
     if (S.nodeDrag) { if (press && when - press.t > 260 && S.nodeDrag.moved) tieNode(); press = null; return; }
-    if (S.carry) { if (press && when - press.t > 260 && Math.hypot(w.yaw - press.yaw, w.pitch - press.pitch) > 0.05) dropIt(); press = null; return; }
+    if (S.carry) { if (press && when - press.t > 260 && strayed(press) > 0.05) dropIt(); press = null; return; }
     if (!press) return;
-    const pr = press, held = when - pr.t > 260 && Math.hypot(w.yaw - pr.yaw, w.pitch - pr.pitch) > 0.05;
+    const pr = press, held = when - pr.t > 260 && strayed(pr) > 0.05;
     press = null;
     if (running()) return;
     if (S.rimDraft) leaveRim(pr.n);
@@ -954,7 +964,7 @@ export function createWorld(api) {
     if (idle > 1.1 && r.yaw !== undefined) { const k = 1 - Math.exp(-dt * (r.speed > 15 ? 2.2 : 0.8)), a = r.yaw - w.yaw; w.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k; w.pitch += (seatPitch() - w.pitch) * k; }
     if (r.over > 1.2 && !warned) { warned = true; api.toast('Ti sei ribaltato! Invio per ricominciare da capo.'); }
     if (S.paused) return;
-    const go = (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0), side = (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0);
+    const go = touch.stick.y + (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0), side = touch.stick.x + (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0);
     for (const { id, v } of ride.pedals(go, side, shift())) { const m = motors.find((q) => q.id === id); if (m && Math.abs(m.get() - v) > 0.5) m.set(v); }
     if (go || side) turned = true;
   }
@@ -1094,7 +1104,7 @@ export function createWorld(api) {
       if (!list.length && !ride.on && !S.doc.strings.length && !S.doc.parts.some((p) => p.toy)) el.innerHTML = '<div class="wm none">Nessun motore: monta un servo e metti una trave sul suo albero</div>';
       drawMotors(); return;
     }
-    el.innerHTML = (w.step ? `<div class="ws step on"><img alt="" src="${icons.get(w.step)}"></div>` : '') + bar.map((k, i) => `<div class="ws${i === w.slot && !w.step ? ' on' : ''}${i === HAND ? ' palm' : ''}"><img alt="" src="${icons.get(k)}"><kbd>${(i + 1) % 10}</kbd></div>`).join('');
+    el.innerHTML = (w.step ? `<div class="ws step on"><img alt="" src="${icons.get(w.step)}"></div>` : '') + bar.map((k, i) => `<div data-code="slot${i}" class="ws${i === w.slot && !w.step ? ' on' : ''}${i === HAND ? ' palm' : ''}"><img alt="" src="${icons.get(k)}"><kbd>${(i + 1) % 10}</kbd></div>`).join('');
   }
   // on board, the wheel motors answer to W A S D and need no box of their own
   const barMotors = () => motors.filter((m) => !(ride.on && ride.info.wheels.has(m.id)));
@@ -1158,14 +1168,24 @@ export function createWorld(api) {
   const corner = () => (ride.on ? [['Shift', 'veloce'], ['C', ride.inside ? 'da fuori' : 'da dentro'], ['X', S.speed < 1 ? 'normale' : 'rallenta'], ['Invio', 'ricomincia'], ['Esc', 'menu']]
     : running() ? [['Shift', 'veloce'], ['X', S.speed < 1 ? 'normale' : 'rallenta'], ['Invio', 'ricomincia'], ['Esc', 'menu']]
       : [['E', 'pezzi e garage'], ['P', 'prova'], ['V', 'copia'], ['Z', 'annulla'], ['Esc', 'menu']]);
+  // with the fingers: fewer, and as buttons
+  const cornerTouch = () => (running() || ride.on ? corner().filter(([k]) => k !== 'C' || ride.on)
+    : [['E', 'pezzi e garage'], ['P', 'prova'], ['Z', 'annulla'], ...(game.now && !guide.open ? [['H', 'soluzione']] : []), ...(Math.hypot(w.pos.x, w.pos.y) > 700 ? [['C', 'torna']] : []), ['Esc', 'menu']]);
   let tipNow = '', cornerNow = '';
   function drawTip() {
-    const keys = corner().map(([k, t]) => `<span><b>${k}</b>${t}</span>`).join('');
+    const keys = w.touch ? buttonsOf(cornerTouch()) : corner().map(([k, t]) => `<span><b>${k}</b>${t}</span>`).join('');
     if (keys !== cornerNow) $('wKeys').innerHTML = cornerNow = keys;
     const [name, list] = prompts(), key = JSON.stringify([name, list]);
+    if (w.touch) $('wKeys').querySelector('[data-code=turbo]')?.classList.toggle('on', !!w.turbo);
     if (key === tipNow) return;
     tipNow = key;
     $('wName').textContent = name;
+    if (w.touch) { $('wJump').textContent = ride.on ? 'Clacson' : 'Salta'; // what a tap does in words, everything else as buttons
+      const tap = !running() && !S.carry && list.find(([k]) => k === 'L');
+      $('wTip').innerHTML = (tap ? '<span class="wtap"></span>' : '') + `<div class="wdo">${buttonsOf([...list.filter(([k]) => k !== 'Q'), ...(!running() && !S.carry && aim?.coll === 'parts' && !handy() && !aim.obj.fixed && list.some(([k]) => k === 'R') ? [['V', 'copia']] : [])], !!(S.carry || S.drag || S.nodeDrag))}</div>`;
+      if (tap) $('wTip').firstChild.textContent = say(`Un tocco: ${tap[1]}`);
+      return;
+    }
     $('wTip').innerHTML = list.map(([k]) => `<span>${k.length === 1 && 'LDW'.includes(k) ? MOUSE(k) : k.split(' ').map((q) => (q === '+' ? '+' : `<kbd>${q}</kbd>`)).join('')}<i></i></span>`).join('');
     [...$('wTip').querySelectorAll('i')].forEach((el, i) => { el.textContent = list[i][1]; });
   }
@@ -1186,12 +1206,13 @@ export function createWorld(api) {
     const el = $('wQuest');
     if (opt.quests >= QUESTS.length || opt.quests < 0) { if (!questT || now > questT) el.hidden = true; return; }
     el.hidden = false;
-    if (QUESTS[opt.quests][1]()) { opt.quests++; save(); sound('done'); if (opt.quests >= QUESTS.length) { questT = now + 7000; el.innerHTML = '<b>La tua prima macchina!</b><span>P torna a costruire, E mostra tutti i pezzi. Nel menu (Esc) trovi le macchine da costruire insieme e le sfide.</span>'; return; } }
+    if (QUESTS[opt.quests][1]()) { opt.quests++; save(); sound('done'); if (opt.quests >= QUESTS.length) { questT = now + 7000; el.innerHTML = '<b>La tua prima macchina!</b><span></span>'; el.lastChild.textContent = say('P torna a costruire, E mostra tutti i pezzi. Nel menu (Esc) trovi le macchine da costruire insieme e le sfide.'); return; } }
     const t = `Primi passi ${opt.quests + 1} di ${QUESTS.length}`;
-    if (el.dataset.i !== String(opt.quests)) { el.dataset.i = opt.quests; el.innerHTML = `<b>${t}</b><span></span><small>H per nasconderli</small>`; el.querySelector('span').textContent = QUESTS[opt.quests][0]; }
+    if (el.dataset.i !== String(opt.quests)) { el.dataset.i = opt.quests; el.innerHTML = `<b>${t}</b><span></span><small>${say('H per nasconderli')}</small>`; el.querySelector('span').textContent = say(QUESTS[opt.quests][0]); }
   }
 
   function setState(s) {
+    if (s !== 'play' && w.state === 'play') { touch.cancel(); $('toast').hidden = true; }
     w.state = s; if (s !== 'play') $('wArrow').hidden = true;
     root.dataset.state = s;
     $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans'; $('wHelp').hidden = s !== 'help';
@@ -1207,6 +1228,7 @@ export function createWorld(api) {
   let escaped = -1e9, locking = 0;
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   async function lock() {
+    if (w.touch) { w.free = false; return; } // a finger needs no lock
     const turn = ++locking, patient = performance.now() - escaped < 2000;
     w.free = false;
     for (;;) {
@@ -1258,7 +1280,7 @@ export function createWorld(api) {
     if (running()) return;
     if (S.carry) stepBack();
     setState('inv'); unlock();
-    const el = $('wItems'), tell = (t = 'Un clic e ce l\'hai in mano. Con un numero da 1 a 9, mentre ci sei sopra, va in quel posto della barra.') => { $('wInvTip').textContent = t; };
+    const el = $('wItems'), tell = (t = 'Un clic e ce l\'hai in mano. Con un numero da 1 a 9, mentre ci sei sopra, va in quel posto della barra.') => { $('wInvTip').textContent = say(t); };
     el.innerHTML = ''; tell();
     for (const [title, list] of CATALOG) {
       const sec = document.createElement('section');
@@ -1325,7 +1347,7 @@ export function createWorld(api) {
       b.className = 'add'; b.innerHTML = '<b>+</b><span>Metti nel garage la tua macchina</span>';
       b.onclick = () => { if (stow()) drawGarage(); };
       sec.lastChild.appendChild(b);
-    } else if (!list.length) sec.lastChild.outerHTML = '<p>Qui tieni le tue macchine: costruiscine una, guardala e premi K. Poi la richiami da qui in ogni prato e in ogni sfida.</p>';
+    } else if (!list.length) sec.lastChild.outerHTML = '' + `<p>${say('Qui tieni le tue macchine: costruiscine una, guardala e premi K. Poi la richiami da qui in ogni prato e in ogni sfida.')}</p>`;
     const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts })));
     for (const m of list) {
       const d = document.createElement('div');
@@ -1364,7 +1386,11 @@ export function createWorld(api) {
     }
     $('wAgain').hidden = !cur;
   }
-  function beginChallenge(c) { game.forget(); api.challenge(c); goHome(); }
+  function beginChallenge(c) {
+    game.forget();
+    api.challenge(c, (yours) => { goHome(); if (yours) api.toast('Ecco la macchina che avevi lasciato qui. Per ripartire da zero: Esc, Sfide, "Ricomincia da capo".'); });
+    goHome();
+  }
   function take(key, i) { if (ITEMS.get(key).tool !== 'string') leaveString(); w.step = null; bar[i] = key; save(); w.slot = i; useItem(); holdItem(); drawBar(); drawTip(); sound('pick'); }
 
   // ---------------------------------------------------------------- mouse and keyboard
@@ -1391,7 +1417,7 @@ export function createWorld(api) {
       if (nd) return;
     }
     if (w.on && w.state === 'edit' && e.button === 0) { const hit = lookAt(e.offsetX, e.offsetY); if (hit) api.select(hit.id); else closeEdit(); return; }
-    if (!w.on || w.state !== 'play') return;
+    if (!w.on || w.state !== 'play' || e.pointerType === 'touch') return;
     if (w.free) { dragLook = { b: e.button, moved: 0 }; canvas.setPointerCapture(e.pointerId); return; }
     if (!document.pointerLockElement) lock();
   });
@@ -1400,12 +1426,12 @@ export function createWorld(api) {
   // mousedown, not pointerdown: a second button pressed while the first is held only shows up here
   canvas.addEventListener('mousedown', (e) => { if (!w.on || w.state !== 'play' || w.free) return; e.preventDefault(); if (document.pointerLockElement) button(e.button, true, e.timeStamp); });
   document.addEventListener('mouseup', (e) => {
-    if (!w.on || w.state !== 'play') return;
+    if (!w.on || w.state !== 'play' || w.touch) return;
     if (w.free) { if (dragLook && dragLook.moved < 5) { button(dragLook.b, true); button(dragLook.b, false); } dragLook = null; return; }
     button(e.button, false, e.timeStamp);
   });
   document.addEventListener('mousemove', (e) => {
-    if (!w.on || w.state !== 'play') return;
+    if (!w.on || w.state !== 'play' || w.touch) return;
     if (spin) { spinBy(e.movementX, e.movementY); return; }
     if (w.free) { if (dragLook) { dragLook.moved += Math.abs(e.movementX) + Math.abs(e.movementY); if (dragLook.moved >= 5) look(-e.movementX * 1.4, -e.movementY * 1.4); } return; }
     if (document.pointerLockElement) look(e.movementX, e.movementY);
@@ -1477,6 +1503,59 @@ export function createWorld(api) {
     if (e.code === 'KeyR' && spin) { const s = spin; spin = null; cues.hold(null); if (!s.used && w.on && w.state === 'play') turn('yaw', s.dir); }
   });
   window.addEventListener('blur', () => { w.keys.clear(); breaking = 0; spin = null; cues.hold(null); });
+  // nobody is looking: the motors stop humming until you come back
+  document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) ac.suspend(); else if (w.on) ac.resume(); });
+
+  // ---------------------------------------------------------------- fingers
+  // A button does exactly what its key does.
+  const send = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, cancelable: true }));
+  const touch = createTouch({
+    canvas, root, stick: $('wStick'), active: () => w.on && w.state === 'play',
+    on: {
+      press(code) {
+        if (code === 'left' || code === 'right') button(code === 'left' ? 0 : 2, true);
+        else if (code === 'wheel') turn('roll', 1);
+        else if (code.startsWith('slot')) setSlot(+code.slice(4));
+        else if (code === 'turbo') { w.turbo = !w.turbo; drawTip(); }
+        else send('keydown', code);
+      },
+      release(code) { if (code === 'left' || code === 'right') button(code === 'left' ? 0 : 2, false); else if (/^[A-Z]/.test(code)) send('keyup', code); },
+      look(dx, dy) { if (spin) spinBy(dx * 1.6, dy * 1.6); else look(dx * 2.5, dy * 2.5); },
+      still() { idle = 0; },
+      tap(x, y) {
+        if (ride.on) return;
+        if (S.carry || S.drag) { button(0, true); button(0, false); return; } // what you hold is in the middle: it stays there
+        finger = { x, y, tap: true };
+        showAim();
+        if (running()) { if (aim && !told.pull) { told.pull = true; api.toast('Tieni premuto un pezzo e trascina il dito per tirarlo.'); } } else { button(0, true); button(0, false); }
+        finger = null; showAim();
+      },
+      hold(x, y) {
+        if (ride.on) return;
+        finger = { x, y };
+        showAim();
+        if (aim || !running()) { navigator.vibrate?.(12); button(0, true, performance.now() - 400); }
+      },
+      move(x, y) { if (finger) { finger.x = x; finger.y = y; } },
+      drop() {
+        if (!finger) return;
+        const far = press && strayed(press) > 0.05;
+        button(0, false);
+        if (S.carry && !far) stepBack(); // held and let go on the spot: nothing happened
+        finger = null; showAim();
+      },
+      mode(on) { if (on !== !!w.touch) setTouch(on); },
+    },
+  });
+  function setTouch(on) {
+    w.touch = on; w.turbo = false; w.free = false;
+    root.toggleAttribute('data-touch', on);
+    tipNow = cornerNow = guideHtml = ''; $('wQuest').dataset.i = ''; game.redraw();
+    $('wInvClose').textContent = on ? 'Torna a costruire' : 'Torna a costruire (E)'; $('wEditClose').textContent = on ? 'Chiudi' : 'Chiudi (F)';
+    $('wChalP').textContent = say($('wChalP').dataset.t ||= $('wChalP').textContent); $('wEdHint').textContent = say($('wEdHint').dataset.t ||= $('wEdHint').textContent);
+    $('wKeysBtn').textContent = on ? 'Come si gioca' : 'Tutti i tasti'; $('wHelpT').textContent = $('wKeysBtn').textContent;
+    if (w.on) { drawBar(); drawTip(); }
+  }
 
   // ---------------------------------------------------------------- menu
   // The first thing to do is always the big green button.
@@ -1510,7 +1589,7 @@ export function createWorld(api) {
   $('wSfide').onclick = openChallenges;
   $('wKeysBtn').onclick = () => setState('help');
   $('wHelpClose').onclick = $('wChalClose').onclick = () => setState('menu');
-  $('wAgain').onclick = () => { beginChallenge(game.now); play(); };
+  $('wAgain').onclick = () => { game.forget(); api.restart(challengeDoc(game.now)); goHome(); play(); api.toast('Si riparte da zero. Z ti ridà la macchina di prima.'); };
   $('wCad').onclick = () => leave();
   $('wInvClose').onclick = play;
   document.querySelectorAll('#wMenu [data-ex]').forEach((b) => (b.onclick = () => { api.example(+b.dataset.ex); goHome(); play(); }));
@@ -1522,11 +1601,13 @@ export function createWorld(api) {
 
   function enter(menu = false) {
     if (w.on) return;
+    if (w.touch === undefined) setTouch(matchMedia('(hover: none) and (pointer: coarse)').matches);
     if (running()) api.stopSim();
     api.cancelDrafts(); api.select(null);
     if (view.schema) api.toggleSchema();
     makeIcons();
     env ||= buildScenery(view.renderer);
+    view.onRestored = () => { env.shade(); view.shadeLand(); };
     w.on = true; S.world = w;
     $('app').classList.add('inworld'); root.hidden = false;
     view.setFirstPerson(true); view.setLevel(view.pace?.level || 0);
@@ -1595,7 +1676,7 @@ export function createWorld(api) {
     cues.tick(dt, now, view.camera.position);
     if (!running()) view.tickMotion(dt);
     // running widens the view a little
-    const fov = 72 + (ride.on ? clamp(ride.info.speed / 260, 0, 1) * 12 : 0) + (w.sprint && Math.hypot(w.vel.x, w.vel.y) > 60 ? 7 : 0);
+    const fov = (view.persp.aspect < 1 ? 88 : 72) + (ride.on ? clamp(ride.info.speed / 260, 0, 1) * 12 : 0) + (w.sprint && Math.hypot(w.vel.x, w.vel.y) > 60 ? 7 : 0);
     if (Math.abs(view.persp.fov - fov) > 0.05) { view.persp.fov += (fov - view.persp.fov) * (1 - Math.exp(-dt * 9)); view.persp.updateProjectionMatrix(); }
     tickQuests(now);
     dust.tick(dt, view.camera.position, now);
@@ -1609,7 +1690,7 @@ export function createWorld(api) {
       hand.yaw = w.yaw; hand.pitch = w.pitch;
       hand.up = Math.min(1, hand.up + dt * 6);
       const x = 5.13 * asp * (asp > 1.6 ? 0.78 : 0.82), down = (1 - hand.up) ** 2 * 3.4, stride = w.ground && !w.fly ? Math.min(1, Math.hypot(w.vel.x, w.vel.y) / 88) : 0;
-      hand.held.visible = w.state === 'play' && !S.carry && !ride.on;
+      hand.held.visible = w.state === 'play' && !S.carry && !ride.on && !(w.touch && asp < 1);
       hand.held.position.set(x - a * 1.6 - hand.sx + Math.cos(w.bob * 0.5) * 0.16 * stride, 11 + a * 1.6, -3.35 + a * 0.6 - hand.sy - down + Math.abs(Math.sin(w.bob * 0.5)) * 0.2 * stride);
       hand.held.rotation.x = -a * 0.7;
     }

@@ -7,7 +7,9 @@ import { ViewCube } from './viewcube.js';
 import { initPhysics, Sim, stringRoute } from './physics.js';
 import { struck } from './rope.js';
 import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
-import { openStore, lastProjectId, setLastProjectId, saveFile } from './storage.js';
+import { pictures } from './pictures.js';
+import { forTouch } from './touch.js';
+import { openStore, createSaver, lastProjectId, setLastProjectId, saveFile } from './storage.js';
 import { servoParams } from './mjcf.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { merge, withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
@@ -63,7 +65,10 @@ const S = {
   dirty: false,
 };
 
-const view = new View($('viewport'));
+function cannotStart(msg) { $('loading').classList.add('err'); $('loading').querySelector('span').textContent = msg; }
+const view = (() => {
+  try { return new View($('viewport')); } catch (e) { cannotStart('Il browser non riesce a disegnare in 3D. Attiva l\'accelerazione hardware nelle sue impostazioni, oppure prova con Chrome, Edge o Firefox.'); throw e; }
+})();
 const cube = new ViewCube($('navcube'), view);
 $('navcube').prepend(cube.renderer.domElement);
 let store = null;
@@ -100,6 +105,7 @@ function updateHint() {
 
 let toastT = 0;
 function toast(msg) {
+  if (S.world?.touch) msg = forTouch(msg);
   const t = $('toast');
   t.textContent = msg;
   t.hidden = false;
@@ -145,32 +151,34 @@ function refreshUndoButtons() {
 }
 
 // ------------------------------------------------------------------ saving
-let saveT = 0;
+// S.dirty: there are changes not yet handed to the saver. From there on they are its business:
+// it holds on to every project until it is written, even after another one was opened.
+let saveT = 0, saveTold = false;
+const savedText = () => (store?.remote ? 'Salvato sul server' : 'Salvato in questo browser');
+const saver = createSaver((state, times, e) => {
+  $('saveState').textContent = state === 'busy' ? 'Salvo…' : state === 'failed' ? 'Salvataggio non riuscito: riprovo' : S.dirty ? 'Modifiche non salvate' : savedText();
+  if (state === 'failed' && times === 2) { saveTold = true; toast(e?.code === 'full' ? 'Questo browser non ha più spazio: elimina qualche progetto, o esporta questo in un file.' : 'La rete non risponde. Il tuo lavoro è al sicuro in questo browser, lo mando al server appena torna.'); }
+  if (state === 'saved' && saveTold) { saveTold = false; toast('Di nuovo tutto salvato.'); }
+});
 function markDirty() {
   S.dirty = true;
   $('saveState').textContent = 'Modifiche non salvate';
   clearTimeout(saveT);
   saveT = setTimeout(saveNow, 1200);
 }
-async function saveNow() {
-  if (!store) return;
+function saveNow() {
+  clearTimeout(saveT);
+  if (!store || !S.dirty) return;
   if (!S.projectId) S.projectId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const doc = { ...S.doc, controls: S.controls };
-  try {
-    $('saveState').textContent = 'Salvo…';
-    await store.save(S.projectId, S.projectName, doc);
-    setLastProjectId(S.projectId);
-    S.dirty = false;
-    $('saveState').textContent = store.remote ? 'Salvato sul server' : 'Salvato in questo browser';
-  } catch (e) {
-    $('saveState').textContent = 'Salvataggio non riuscito: riprovo';
-    clearTimeout(saveT);
-    saveT = setTimeout(saveNow, 5000);
-  }
+  S.dirty = false;
+  setLastProjectId(S.projectId);
+  // a copy of its own: the design goes on changing while it travels
+  saver.put(store.keep(S.projectId, S.projectName, JSON.parse(JSON.stringify({ ...S.doc, controls: S.controls }))));
 }
 
-async function loadProject(p) {
+function loadProject(p) {
   stopSim();
+  saveNow();
   S.projectId = p.id;
   S.projectName = p.name || 'Progetto senza nome';
   $('projName').value = S.projectName;
@@ -190,7 +198,7 @@ async function loadProject(p) {
   refreshUndoButtons();
   setLastProjectId(p.id);
   $('chkGravity').checked = S.doc.settings?.gravity !== false;
-  $('saveState').textContent = store?.remote ? 'Salvato sul server' : 'Salvato in questo browser';
+  $('saveState').textContent = savedText();
 }
 
 // Flat upright designs open from the front, anything built in space from three quarters.
@@ -205,10 +213,11 @@ function migrate(doc) {
   return wallToStand(d);
 }
 
-function newProject(doc = emptyDoc(), name = 'Progetto senza nome') {
+// It is saved from the first change on: a meadow nobody touched leaves nothing behind in the list.
+function newProject(doc = emptyDoc(), name = 'Progetto senza nome', id = null) {
   stopSim();
-  if (S.dirty) saveNow();
-  S.projectId = null;
+  saveNow();
+  S.projectId = id;
   S.projectName = name;
   $('projName').value = name;
   S.doc = migrate(doc);
@@ -224,7 +233,25 @@ function newProject(doc = emptyDoc(), name = 'Progetto senza nome') {
   renderPanel();
   refreshUndoButtons();
   $('chkGravity').checked = S.doc.settings.gravity !== false;
-  markDirty();
+  $('saveState').textContent = '';
+}
+// One project for each challenge: opened again, it gives back the machine you left there.
+function openChallenge(c, back) {
+  const id = 'sfida-' + c.id;
+  newProject(challengeDoc(c), 'Sfida: ' + c.name, id);
+  const doc = S.doc, still = () => S.doc === doc && S.mode === 'edit' && !S.undo.length;
+  store?.load(id).then((p) => {
+    if (!p || p.doc.settings?.challenge !== c.id || !still()) return;
+    loadProject(p);
+    back(S.doc.parts.some((q) => !q.fixed));
+  }, () => { if (S.doc === doc && S.projectId === id) S.projectId = null; }); // what is there cannot be seen: leave it alone
+}
+// From scratch, in the same project. Ctrl+Z gives the machine back.
+function restart(doc) {
+  stopSim(); cancelDrafts();
+  pushUndo();
+  S.doc = migrate(doc); S.controls = { winch: {}, servo: {} };
+  commit();
 }
 
 // ------------------------------------------------------------------ physics preview in edit mode
@@ -3134,38 +3161,93 @@ function renderWarnings() {
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // ------------------------------------------------------------------ projects dialog
+const whenSaved = (t) => {
+  if (!t) return '';
+  const d = new Date(t), day = (x) => new Date(x).setHours(0, 0, 0, 0), ago = Math.round((day(Date.now()) - day(t)) / 864e5), at = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return ago === 0 ? `oggi, ${at}` : ago === 1 ? `ieri, ${at}` : d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', ...(ago > 300 ? { year: 'numeric' } : {}) });
+};
+let projTurn = 0;
+function closeProjects() { projTurn++; $('projDialog').hidden = true; if (S.world) $('wLoad').focus(); }
 async function openProjects() {
+  const turn = ++projTurn, ul = $('projList'), here = () => turn === projTurn && !$('projDialog').hidden;
+  saveNow();
   $('projDialog').hidden = false;
-  $('projWhere').textContent = store.where;
-  const ul = $('projList');
+  $('projClose').focus();
+  $('projWhere').textContent = store ? store.where : '';
   ul.innerHTML = '<li class="empty">Carico…</li>';
   let list = [];
-  try { list = await store.list(); } catch { ul.innerHTML = '<li class="empty">Non riesco a leggere i progetti salvati. Riprova tra poco.</li>'; return; }
-  if (!list.length) { ul.innerHTML = '<li class="empty">Nessun progetto salvato ancora.</li>'; return; }
+  try { list = await store.list(); } catch { if (here()) ul.innerHTML = '<li class="empty">Non riesco a leggere i progetti salvati. Riprova tra poco.</li>'; return; }
+  if (!here()) return;
+  if (list.offline) $('projWhere').textContent = 'La rete non risponde: qui vedi solo le copie di questo browser.';
+  for (const p of list) { try { p.full = migrate(p.doc()); } catch { p.full = null; } }
+  const bare = list.filter((p) => p.full && !p.full.parts.length && p.id !== S.projectId), rest = list.filter((p) => !bare.includes(p));
   ul.innerHTML = '';
-  for (const p of list) {
+  if (!rest.length) ul.innerHTML = '<li class="empty">Qui non c\'è ancora niente. Quello che costruisci si salva da solo.</li>';
+  const pics = [];
+  for (const p of rest) {
     const li = document.createElement('li');
-    li.className = p.id === S.projectId ? 'cur' : '';
-    const when = p.updatedAt ? new Date(p.updatedAt).toLocaleString('it-IT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    li.innerHTML = `<span class="pn"></span><span class="pd">${when}</span><button data-a="open">Apri</button><button data-a="del" class="danger">Elimina</button>`;
-    li.querySelector('.pn').textContent = p.name;
-    li.querySelector('[data-a=open]').onclick = async () => {
-      if (S.dirty) await saveNow();
-      const full = await store.load(p.id);
-      if (full) loadProject(full);
-      $('projDialog').hidden = true;
+    li.className = 'pcard' + (p.id === S.projectId ? ' cur' : '');
+    li.innerHTML = '<button class="pick"><img alt="" class="none"><span></span></button><input maxlength="60" aria-label="Nome del progetto"><button class="del" title="Elimina" aria-label="Elimina">×</button>';
+    const [pick, name, del] = li.children;
+    pick.setAttribute('aria-label', 'Apri ' + p.name);
+    pick.lastChild.textContent = p.id === S.projectId ? 'È quello aperto' : whenSaved(p.updatedAt);
+    if (p.full?.parts.length) pics.push([`progetto:${p.id}:${p.updatedAt}`, p.full, pick.firstChild]);
+    name.value = p.name;
+    name.onkeydown = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.stopPropagation(); name.blur(); } };
+    name.onchange = () => {
+      const n = (name.value = name.value.trim() || p.name);
+      if (n === p.name) return;
+      p.name = n;
+      if (p.id === S.projectId) { S.projectName = $('projName').value = n; markDirty(); } else saver.put(store.keep(p.id, n, p.doc()));
     };
-    const del = li.querySelector('[data-a=del]');
+    pick.onclick = async () => {
+      if (p.id === S.projectId) { closeProjects(); S.world?.play(); return; }
+      pick.lastChild.textContent = 'Apro…';
+      let full = null;
+      try { full = await store.load(p.id); } catch { /* no answer */ }
+      if (!here()) return;
+      if (!full) { pick.lastChild.textContent = 'Non riesco ad aprirlo, riprova'; return; }
+      loadProject(full);
+      closeProjects();
+      S.world?.play();
+    };
+    // one click takes it away, the same spot brings it back
     del.onclick = async () => {
-      if (del.dataset.confirm) {
-        await store.remove(p.id);
-        if (p.id === S.projectId) S.projectId = null;
-        openProjects();
-      } else { del.dataset.confirm = '1'; del.textContent = 'Sicuro?'; setTimeout(() => { del.dataset.confirm = ''; del.textContent = 'Elimina'; }, 3000); }
+      const was = p.id === S.projectId, doc = p.doc();
+      del.disabled = true;
+      if (was) { clearTimeout(saveT); S.dirty = false; }
+      try { await saver.forget(p.id); await store.remove(p.id); } catch { del.disabled = false; pick.lastChild.textContent = 'La rete non risponde, riprova'; if (was) markDirty(); return; }
+      if (was) S.projectId = null;
+      li.innerHTML = '<span></span><button>Rimettilo</button>'; li.classList.add('gone');
+      li.firstChild.textContent = `"${p.name}" eliminato`;
+      li.lastChild.onclick = () => { if (was && !S.projectId) S.projectId = p.id; saver.put(store.keep(p.id, p.name, doc)); openProjects(); };
     };
     ul.appendChild(li);
   }
+  if (bare.length) {
+    const li = document.createElement('li');
+    li.className = 'pcard gone';
+    li.innerHTML = '<span></span><button>Toglili</button>';
+    li.firstChild.textContent = bare.length === 1 ? 'E un prato rimasto vuoto' : `E ${bare.length} prati rimasti vuoti`;
+    if (bare.length === 1) li.lastChild.textContent = 'Toglilo';
+    li.lastChild.onclick = async () => {
+      li.lastChild.disabled = true;
+      try { for (const p of bare) { await saver.forget(p.id); await store.remove(p.id); } li.remove(); } catch { li.firstChild.textContent = 'La rete non risponde, riprova'; li.lastChild.disabled = false; }
+    };
+    ul.appendChild(li);
+  }
+  // the pictures come a few at a time, the names are there at once
+  while (pics.length) {
+    await new Promise((r) => setTimeout(r, 30));
+    if (!here()) return;
+    const some = pics.splice(0, 4);
+    let got = new Map();
+    try { got = pictures(view, some.map(([key, d]) => ({ key, parts: d.parts, pulleys: d.pulleys, winches: d.winches, ropes: d.strings.map((s) => s.anchors.map((q) => anchorPos(d, q)).filter(Boolean)) }))); } catch (e) { console.warn(e); } // a name is enough
+    for (const [key, , img] of some) if (got.has(key)) { img.src = got.get(key); img.className = ''; }
+  }
 }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('projDialog').hidden) { e.preventDefault(); e.stopPropagation(); closeProjects(); } }, true);
+$('projDialog').addEventListener('pointerdown', (e) => { if (e.target === $('projDialog')) closeProjects(); });
 
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('.tools button').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
@@ -3212,6 +3294,7 @@ $('fileInput').onchange = async (e) => {
     if (data.app !== 'RobotBuilder') throw new Error('not ours');
     newProject(data.doc || data, data.name || file.name.replace(/\.json$/i, ''));
     if (data.doc?.controls || data.controls) S.controls = data.doc?.controls || data.controls;
+    markDirty();
   } catch { toast('Questo file non è un progetto RobotBuilder.'); }
 };
 $('btnExportJson').onclick = () => {
@@ -3232,8 +3315,8 @@ $('btnShowAll').onclick = () => { S.hidden.clear(); applyHidden(); };
 $('chkCom').onchange = (e) => { S.showCom = e.target.checked; S.comLabel = null; updateCom(); };
 $('projName').onchange = (e) => { S.projectName = e.target.value.trim() || 'Progetto senza nome'; markDirty(); };
 $('btnProjects').onclick = openProjects;
-$('projClose').onclick = () => ($('projDialog').hidden = true);
-$('projNew').onclick = () => { newProject(); $('projDialog').hidden = true; };
+$('projClose').onclick = closeProjects;
+$('projNew').onclick = () => { newProject(); closeProjects(); if (S.world) { S.world.goHome(); S.world.play(); } };
 $('wExample').onclick = () => { $('welcome').hidden = true; newProject(fingerDemo(), 'Dito con elastici'); };
 $('wExample2').onclick = () => { $('welcome').hidden = true; newProject(fingerBeltDemo(), 'Dito a cinghia'); };
 $('wExample3').onclick = () => { $('welcome').hidden = true; newProject(armDemo(), 'Braccio con due servo'); };
@@ -3254,7 +3337,7 @@ const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
   finishString, undoPoint, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
-  newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
+  newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: openChallenge, restart,
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
 $('btnWorld').onclick = () => { $('welcome').hidden = true; if (S.tour) tourEnd(); world.enter(); };
@@ -3263,13 +3346,31 @@ $('wWorld').onclick = $('btnWorld').onclick;
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
 let labelT = 0;
+// The next frame is asked for before anything else: whatever goes wrong in one, the game goes on.
 function frame(now) {
+  requestAnimationFrame(frame);
+  try { advance(now); if (faults > 0) faults -= 0.02; } catch (e) { stumble(e); }
+  try { view.render(); if (!S.world) cube.render(); } catch (e) { stumble(e); }
+}
+let faults = 0, told = 0;
+function stumble(e) {
+  if (!faults) console.error(e);
+  faults++;
+  try {
+    if (S.mode === 'run') { stopSim(); toast('Qualcosa si è inceppato e ho fermato la prova. La tua macchina è a posto.'); return; }
+    if (faults > 20 && !told) { told = 1; saveNow(); toast('Qualcosa si è inceppato. Ricarica la pagina: quello che hai costruito è salvato.'); }
+    else if (faults === 3) { cancelDrafts(); view.rebuild(S.doc); }
+  } catch { /* the next frame tries again */ }
+}
+// While a menu is open the world waits, as in any game.
+const waiting = () => !!S.world && S.world.state !== 'play';
+function advance(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   view.adapt(now - last, S.world?.state === 'play');
   last = now;
   if (S.tour) tourTick(now);
   if (S.mode === 'run' && S.sim) {
-    if (!S.paused) {
+    if (!S.paused && !waiting()) {
       if (S.seq) stepSeq(dt * S.speed);
       S.sim.step(dt * S.speed, S.drag ? dragForce : null);
       if (S.sim.snaps.size > (S.snapsShown || 0)) reportSnaps();
@@ -3304,9 +3405,6 @@ function frame(now) {
     view.setLabels([...nodeLabels, ...ghostLabels, ...(S.measure?.b && S.measure.label ? [S.measure.label] : []), ...(S.showCom && S.comLabel ? [S.comLabel] : [])]);
   }
   if (S.world) world.tick(dt, now);
-  view.render();
-  if (!S.world) cube.render();
-  requestAnimationFrame(frame);
 }
 let inspT = 0;
 function renderInspectorLive() {
@@ -3326,16 +3424,18 @@ async function boot() {
   try {
     await initPhysics();
   } catch (e) {
-    $('loading').classList.add('err');
-    $('loading').querySelector('span').textContent = 'Il motore fisico non si è caricato: ' + (e.message || e);
+    cannotStart('Il motore fisico non si è caricato. Controlla la rete e ricarica la pagina. (' + (e.message || e) + ')');
     return;
   }
   $('loading').remove();
   store = await openStore();
+  saver.use(store);
+  if (S.dirty) markDirty(); // built while everything was still loading
   let loaded = false;
   try {
     const lastId = lastProjectId();
     const list = await store.list();
+    for (const it of list.behind || []) saver.put(it); // changes the server never got
     const pick = list.find((p) => p.id === lastId) || list[0];
     if (pick) { const full = await store.load(pick.id); if (full) { loadProject(full); loaded = true; } }
   } catch { /* first run or offline */ }
@@ -3348,5 +3448,9 @@ async function boot() {
 boot();
 window.__rb = { S, view, world };
 
-window.addEventListener('beforeunload', () => { if (S.dirty) saveNow(); });
+// Leaving, or just looking at something else (on a phone that may be the last we hear): save at once.
+window.addEventListener('beforeunload', saveNow);
+window.addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+window.addEventListener('online', () => saver.retry());
 

@@ -257,7 +257,8 @@ export function buildScenery(renderer) {
   root.traverse((m) => { m.raycast = () => {}; });
   // what shades the land, drawn once from the sun
   const flat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  stillShadow(renderer, [...ground.map((m) => [m, flat]), [wood, flat], [crowns, new THREE.MeshBasicMaterial({ map: leafy, alphaTest: 0.5, side: THREE.DoubleSide })]], new THREE.Vector3(X0 + (NX * T) / 2, Y0 + (NY * T) / 2, 60), 1500);
+  const shade = () => stillShadow(renderer, [...ground.map((m) => [m, flat]), [wood, flat], [crowns, new THREE.MeshBasicMaterial({ map: leafy, alphaTest: 0.5, side: THREE.DoubleSide })]], new THREE.Vector3(X0 + (NX * T) / 2, Y0 + (NY * T) / 2, 60), 1500);
+  shade();
   const gone = new THREE.Matrix4().makeScale(0, 0, 0), back = new THREE.Matrix4();
   // cut the grass where something stands: boxes of the pieces, in mm
   function mow(boxes) {
@@ -267,5 +268,5 @@ export function buildScenery(renderer) {
       m.instanceMatrix.needsUpdate = true;
     }
   }
-  return { root, mow, tick(now, eye) { dome.position.copy(eye); sun.position.copy(SUN).multiplyScalar(2750).add(eye); uni.uTime.value = now / 1000; clouds.position.x = ((now / 1000) * 7) % LOOP; } };
+  return { root, mow, shade, tick(now, eye) { dome.position.copy(eye); sun.position.copy(SUN).multiplyScalar(2750).add(eye); uni.uTime.value = now / 1000; clouds.position.x = ((now / 1000) * 7) % LOOP; } };
 }

@@ -279,6 +279,7 @@ export function stillShadow(renderer, list, centre, half, size = 4096) {
   renderer.setRenderTarget(t); renderer.clear(); renderer.render(sc, cam);
   renderer.setRenderTarget(was[0]); renderer.shadowMap.enabled = was[1];
   for (const [mesh, parent, mat, cull] of back) { mesh.material = mat; mesh.frustumCulled = cull; parent.add(mesh); }
+  uni.uLand.value.dispose?.();
   uni.uLand.value = depth;
   uni.uLandM.value.makeTranslation(0.5, 0.5, 0.5).scale(new THREE.Vector3(0.5, 0.5, 0.5)).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
   return t;

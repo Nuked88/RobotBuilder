@@ -36,6 +36,14 @@ export function softBox(w, d, h, c = 0.5, cell = 0) {
   g.userData.hit = new THREE.BoxGeometry(w, d, h);
   return g;
 }
+// Pieces are drawn again at every change, their shapes are made only once: each is kept here and
+// shared by everything that looks the same. Never change one of these in place.
+const made = new Map();
+export function once(key, make) { let g = made.get(key); if (!g) made.set(key, (g = make())); return g; }
+export const soft = (w, d, h, c = 0.5) => once(`soft ${w} ${d} ${h} ${c}`, () => softBox(w, d, h, c));
+export const box = (w, d, h) => once(`box ${w} ${d} ${h}`, () => new THREE.BoxGeometry(w, d, h));
+export const rod = (a, b, h, n) => once(`rod ${a} ${b} ${h} ${n}`, () => new THREE.CylinderGeometry(a, b, h, n));
+
 export function moved(g, x, y, z) { g.translate(x, y, z); g.userData.hit?.translate(x, y, z); return g; }
 
 // A mesh aimed at through the plain box of its geometry.
