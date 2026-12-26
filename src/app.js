@@ -42,6 +42,8 @@ const S = {
   join: null,          // join tool: {id, i} the beam hole that will be moved
   draw: null,          // beam being drawn: {n, start:{x,z,base}, layer, sgn}
   blockDraft: null,    // block being stretched: {a, b, normal}
+  rim: null, rimLay: 0, // the wheel to place, cells across; on the grass 0 rolls away from you, 1 across, 2 lies flat
+  rimDraft: null,      // wheel being stretched: {h, base, want, size, tight}
   stringDraft: null,   // {kind, anchors}
   hover: null,
   selected: null,      // id of the piece shown in the panel
@@ -597,7 +599,7 @@ function servoCandidate(h) {
   return s;
 }
 const rimGhosts = new Map();
-function ghostRim({ w, bad }) {
+function ghostRim({ w, bad }, note = '') {
   const n = Math.max(...w.s), k = wheelAxis(w), key = `${n}${k}${bad}`;
   if (!rimGhosts.has(key)) {
     const { g } = view.rimMeshes(n, k, bad ? '#ff3b30' : '#f2b51c');
@@ -607,7 +609,7 @@ function ghostRim({ w, bad }) {
   const g = rimGhosts.get(key), d = bad ? 0 : liftFor(w);
   g.position.set(...hubOf(w));
   ghost.add(g);
-  if (d) ghostLabels.push({ text: 'la macchina si alza sulle ruote', pos: hubOf(w).map((v, i) => v + (i === 2 ? n * 4 + 4 : 0)), cls: 'ghost' });
+  if (d || note) ghostLabels.push({ text: [note, d ? 'la macchina si alza sulle ruote' : ''].filter(Boolean).join(' · '), pos: hubOf(w).map((v, i) => v + (i === 2 ? n * 4 + 4 : 0)), cls: 'ghost' });
 }
 function ghostServo(cand) {
   // a wheel motor too low for the ground lifts its machine, as the wheels will
@@ -641,6 +643,12 @@ function updateGhost(sx, sy) {
   const tool = S.tool;
   if (tool === 'block') {
     if (S.blockDraft) { S.blockDraft.ok = ghostBlock(cellBox(S.blockDraft.a, S.blockDraft.b)); return; }
+    if (S.rimDraft) {
+      const d = S.rimDraft, c = rimFit();
+      ghostRim(c, WHEELS[d.size] + (d.tight ? ', di più qui non ci sta' : ''));
+      if (d.h.t !== 'floor') ring(d.h);
+      return;
+    }
     if (S.rim) {
       const h = hoverTarget(sx, sy), c = h && h.t !== 'side' && rimCandidate(h);
       S.hover = h;
@@ -955,10 +963,15 @@ function placeToy(sx, sy) {
 }
 
 // ---- wheels: on the shaft of a motor they turn with it, on a plain hole they run free on a pin
-function rimCandidate(h) {
-  const make = (n, x, z, L) => wheelAt(n, x, z, L, S.rim), clash = (w) => { const b = solidBox(w); return S.doc.parts.some((p) => !isBeam(p) && boxesOverlap(b, solidBox(p))); };
-  if (h.t === 'floor') { // standing on the grass, ready to roll away from you
-    const e = view.camera.matrixWorld.elements, n = Math.abs(e[0]) > Math.abs(e[1]) ? 'x' : 'y', z = ((S.rim + 1) / 2) * P, f = toFam(n, { x: h.x, y: h.z, z });
+// The way its axle points on the grass, as seen from where you stand.
+function rimFacing() {
+  const e = view.camera.matrixWorld.elements, across = Math.abs(e[0]) > Math.abs(e[1]);
+  return S.rimLay === 2 ? 'z' : across === (S.rimLay === 0) ? 'x' : 'y';
+}
+function rimCandidate(h, size = S.rim) {
+  const make = (n, x, z, L) => wheelAt(n, x, z, L, size), clash = (w) => { const b = solidBox(w); return S.doc.parts.some((p) => !isBeam(p) && boxesOverlap(b, solidBox(p))); };
+  if (h.t === 'floor') { // standing on the grass, ready to roll away from you, unless you turned it
+    const n = h.facing || rimFacing(), z = n === 'z' ? P : ((size + 1) / 2) * P, f = toFam(n, { x: h.x, y: h.z, z });
     const w = make(n, f.x, f.z, Math.round(f.layer));
     return { w, bad: clash(w) };
   }
@@ -981,10 +994,31 @@ function liftOnWheels(w) {
   doc.pins = doc.pins.filter((p) => !boards.includes(p) || pinMembers(doc, p).length > 1);
   return { d, ids };
 }
-function placeRim(sx, sy) {
+// Pressed: from now on the wheel stays there and only its size changes, until you let go.
+function startRim(sx, sy) {
   const h = hoverTarget(sx, sy);
-  if (!h || h.t === 'side') return null;
-  const c = rimCandidate(h);
+  if (!h || h.t === 'side') return false;
+  S.rimDraft = { h: { ...h, facing: rimFacing() }, base: S.rim, want: S.rim, size: S.rim, tight: false, far: clamp(view.camera.position.distanceTo(new THREE.Vector3(...hubOf(rimCandidate(h).w))), 60, 200) };
+  updateGhost(sx, sy);
+  return true;
+}
+// `steps` sizes bigger (or smaller) than it was.
+function pullRim(steps) {
+  const all = Object.keys(WHEELS).map(Number), d = S.rimDraft;
+  d.want = clamp(d.base + 2 * steps, all[0], all[all.length - 1]);
+  updateGhost();
+}
+// As big as you pull it, or as big as there is room for.
+function rimFit() {
+  const d = S.rimDraft;
+  let n = d.want, c = rimCandidate(d.h, n);
+  if (n !== d.base) while (c.bad && n > 3) c = rimCandidate(d.h, n -= 2);
+  d.size = n; d.tight = n < d.want;
+  return c;
+}
+function placeRim() {
+  const { h } = S.rimDraft, c = rimFit(), { size } = S.rimDraft;
+  S.rimDraft = null;
   if (c.bad) { toast('Qui la ruota tocca un altro pezzo: provane una più piccola o un altro punto.'); return false; }
   pushUndo();
   const w = { id: S.doc.nextId++, ...c.w };
@@ -994,7 +1028,7 @@ function placeRim(sx, sy) {
   if (!up) { S.doc = JSON.parse(S.undo.pop()); commit(); toast('Questa macchina è attaccata a un pezzo della sfida e non può alzarsi sulle ruote.'); return false; }
   commit();
   if (up.d) view.glideFrom(up.ids, [0, 0, up.d]);
-  return { up: up.d || 0, on: h.t };
+  return { up: up.d || 0, on: h.t, size };
 }
 
 function placeBlock() {
@@ -1081,7 +1115,7 @@ function removeObject(id) {
 
 function cancelDrafts() {
   S.draw = null;
-  S.blockDraft = null;
+  S.blockDraft = S.rimDraft = null;
   S.stringDraft = null;
   nodeLabels = []; nodeList = [];
   clearGhost();
@@ -1095,7 +1129,7 @@ function setTool(t, silent) {
   if (S.tool === 'string' && S.stringDraft && t !== 'string') finishString();
   S.tool = t;
   S.draw = null;
-  S.blockDraft = null;
+  S.blockDraft = S.rimDraft = null;
   S.join = null;
   typedReset();
   clearGhost();
@@ -3041,7 +3075,7 @@ const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a ci
 const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast, liftOnWheels });
 const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
-  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, placeRim, dragBlock, placeBlock, updateNodes,
+  S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
   finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },

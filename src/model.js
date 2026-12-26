@@ -522,7 +522,7 @@ export function rampSteps(p, n = 0) {
 // Blocks that are one thing, not a pile of cells you can chip away at.
 export const onePiece = (p) => !!(p.toy || p.wheel || p.magnet || p.ramp);
 // Wheels that roll on the ground: a block with `wheel`, one cell thick across its axle, held by its hub.
-export const WHEELS = { 3: 'Ø 24', 5: 'Ø 40', 7: 'Ø 56' };
+export const WHEELS = { 3: 'Ø 24', 5: 'Ø 40', 7: 'Ø 56', 9: 'Ø 72', 11: 'Ø 88' };
 export const wheelAxis = (w) => w.s.indexOf(1);
 export const hubOf = (w) => w.c.map((v, k) => v + ((w.s[k] - 1) * P) / 2);
 // The wheel of n cells whose hub is at (x, z) of a layer.

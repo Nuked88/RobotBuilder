@@ -12,14 +12,14 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 |---|---|
 | W A S D, mouse | Cammina e guardati attorno (due volte W: corri) |
 | Spazio, Shift | Salta, cammina piano. Due volte Spazio: vola, poi Spazio sale e Shift scende |
-| Tasto sinistro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco o tiri una trave |
+| Tasto sinistro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco, tiri una trave o ingrandisci una ruota |
 | Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
 | 0, oppure Q | La mano, sempre in fondo alla barra. Il tasto sinistro prende il pezzo che guardi, il destro tutta la macchina. Con la mano non si rompe niente. Q la mette via |
 | Con un pezzo in mano | Resta dov'è finché non guardi altrove, poi segue lo sguardo e si appoggia da solo a facce e fori. Clic lo lascia, tasto destro annulla. Un servo si porta dietro quello che ha sull'albero |
 | G | Prende al volo il pezzo che guardi, senza cambiare attrezzo (con Shift tutta la macchina) |
-| R | Gira in orizzontale il pezzo che tieni o che guardi (Shift: al contrario) |
+| R | Gira in orizzontale il pezzo che tieni o che guardi (Shift: al contrario). Servo, ruote, rampe e calamite si girano anche prima di posarli |
 | T | Lo ribalta in verticale, sempre rispetto a come lo stai guardando |
 | R tenuto + mouse | La vista si ferma e il mouse gira il pezzo: di lato gira, su e giù ribalta |
 | Rotella, frecce | Con un pezzo in mano: la rotella inclina una trave di 15° alla volta e ruota di lato gli altri pezzi, le frecce girano e ribaltano |
@@ -49,7 +49,7 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 
 **Alla guida.** Una macchina con ruote montate su motori che girano di continuo (N20, TT) si guida con W A S D, senza decidere quale motore gira da che parte: il verso di ognuno si ricava da com'è montato, e si sterza come un carro armato. Shift dà tutta la velocità, C passa dalla vista da dietro a quella dal sedile, la rotella avvicina la vista, Spazio suona il clacson. Gli altri motori tengono i loro tasti.
 
-**Ruote.** Nell'inventario ce ne sono tre misure. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
+**Ruote.** Ce ne sono cinque misure, da 24 a 88 mm. Tenendo premuto mentre ne posi una la ingrandisci guardando in su o di lato, la rimpicciolisci guardando in giù, e la misura resta nella barra per le prossime. Sul prato R la gira e T la sdraia. Su un albero o un foro la direzione la decide lui, quindi lì R e T girano il motore o il pezzo che la porta. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
 
 **Calamita.** Una piastra che si attacca ai pezzi come un blocco. Accesa con V attira le cose sciolte entro circa 3 cm e le tiene finché non la spegni.
 

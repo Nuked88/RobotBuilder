@@ -126,12 +126,12 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   }
 
   // A piece that was not there yet, straight into your hand.
-  function fresh(part) {
+  function fresh(part, point = null) {
     pushUndo();
     part.id = S.doc.nextId++;
     S.doc.parts.push(part);
     view.rebuild(S.doc);
-    return start(part.id, { undo: false });
+    return start(part.id, { undo: false, point });
   }
 
   // A whole machine from the garage: you hold it by the middle of its underside. False if it is empty.

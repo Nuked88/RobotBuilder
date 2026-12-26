@@ -33,7 +33,7 @@ const short = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // an angle, the shor
 const block = (color) => ({ key: 'block:' + color, tool: 'block', color, name: `Blocco ${COLOR_NAME[color] || ''}`.trim(), tip: 'Clic lo posa, tenendo premuto lo allunghi', act: 'posa, tieni premuto per allungare' });
 const pin = (type, tip, act) => ({ key: 'pin:' + type, tool: 'pin', pinType: type, name: PIN_LABEL[type], tip, act });
 const servo = (m) => ({ key: 'servo:' + m, tool: 'servo', model: m, name: motorName({ model: m }), tip: SERVO_MODELS[m].spin ? 'Gira senza fermarsi: mettici una ruota sull\'albero' : 'Va a un angolo e ci resta. Clic a terra o su un pezzo lo monta, R e T lo girano', act: 'monta' });
-const rim = (n) => ({ key: 'rim:' + n, tool: 'block', rim: n, name: 'Ruota ' + WHEELS[n], tip: 'Sull\'albero di un motore gira con lui, su un foro gira libera', act: 'monta' });
+const rim = (n) => ({ key: 'rim:' + n, tool: 'block', rim: n, name: 'Ruota ' + WHEELS[n], tip: 'Sull\'albero di un motore gira con lui, su un foro gira libera. Tieni premuto e tira per farla più grande', act: 'posa, tieni premuto per ingrandirla' });
 const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro la monta', act: 'monta su un foro' });
 const toy = (k) => ({ key: 'toy:' + k, tool: 'block', toy: k, name: TOYS[k].name, tip: 'Resta libera: nella prova la puoi spingere, alzare o buttare giù', act: 'posa' });
 const magnet = { key: 'magnet', tool: 'block', toy: 'magnet', name: 'Calamita', tip: 'Nella prova V la accende e la spegne: attira casse, palle e birilli e li tiene', act: 'attacca' };
@@ -419,7 +419,7 @@ export function createWorld(api) {
     const label = (t, cls = '') => { const el = $('wAim'); if (el.textContent !== t) el.textContent = t; el.className = 'waim ' + cls; };
     frame.visible = false;
     if (ride.on) { aim = null; label(''); drawTip(); return; }
-    if (spin && performance.now() - spin.t > 160) label(turning() ? 'Muovi il mouse: di lato gira, su e giù ribalta' : 'Guarda un pezzo per girarlo');
+    if (spin && performance.now() - spin.t > 160) label(turning() || ready() || rimFree() ? 'Muovi il mouse: di lato gira, su e giù ribalta' : 'Guarda un pezzo per girarlo');
     if (S.carry) {
       const c = S.carry, to = c.link?.to;
       aim = null; outline.visible = patch.visible = false;
@@ -427,9 +427,9 @@ export function createWorld(api) {
       if (!spin) {
         if (c.bad) label(c.kind === 'wheel' && !c.socket ? 'Serve un foro libero' : 'Qui non ci sta', 'bad');
         else if (!to) label('In aria: nella prova cadrà', 'warn');
-        else if (c.main.toy && !c.whole) label('Appoggiata, resta libera', 'ok');
+        else if (c.main.toy && !c.whole) label('Poggia qui, senza attaccarsi', 'ok');
         else if (c.rolls && to !== 'G') label('Poggia qui, sulle sue ruote', 'ok');
-        else label(to === 'G' ? (c.whole || c.link.how === 'stand' ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
+        else label(to === 'G' ? (c.whole || c.link.how === 'stand' || c.main.glue === false ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
       }
       drawTip();
       return;
@@ -439,7 +439,7 @@ export function createWorld(api) {
     // the hand means the whole piece, and it does not have to be dead on it
     if (!aim && handy() && !running()) { const q = pickNear(), f = q && findById(S.doc, q.id); if (f) aim = { ...q, coll: f.coll, obj: f.obj, name: f.obj.name || partLabel(f.obj) }; }
     if (aim?.cell && handy()) delete aim.cell;
-    outline.visible = !!aim?.cell;
+    outline.visible = !!aim?.cell && !S.rimDraft;
     frame.visible = handy() && !running() && aim?.coll === 'parts' && !aim.obj.fixed;
     if (frame.visible) frameOn(aim.obj);
     if (aim?.cell) { outline.position.set(...aim.cell.map((v, k) => aim.obj.c[k] + v * P)); outline.scale.setScalar(P + 0.25); }
@@ -448,7 +448,7 @@ export function createWorld(api) {
     const falls = aim && !running() && loose.has(aim.id) && !aim.obj.toy;
     const here = w.step && guideAim();
     if (here) label('Clic per posarlo qui', 'ok');
-    else if (!spin) label(aim ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
+    else if (!spin) label(aim && !S.rimDraft ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
     // the cells of the ground around where you are aiming
     const g = !running() && !w.step && item().tool !== 'select' && !S.draw ? view.pickSurface(cx(), cy()) : null;
     patch.visible = g?.surface === 'floor' && g.distance < 420;
@@ -500,10 +500,7 @@ export function createWorld(api) {
         afterBuild(n);
       }
     } else if (it.rim) {
-      press = null;
-      const r = api.placeRim(x, y);
-      if (r === null) nothingHere();
-      else if (r) { afterBuild(n); if (r.on !== 'floor') sound('stick'); if (!told.rim) { told.rim = true; api.toast(r.on === 'shaft' ? 'La ruota gira col motore. Quando la macchina è pronta: P, poi E per salire e guidare.' : r.on === 'hole' ? 'Qui la ruota gira libera. Su un motore N20 o TT invece spinge.' : 'Ruota posata sul prato: per montarla guarda l\'albero di un motore o un foro.'); } }
+      if (!api.startRim(x, y)) { press = null; nothingHere(); }
     } else if (it.tool === 'block') {
       const c = api.blockCellAt(x, y);
       if (c) { press.onto = c.onto; S.blockDraft = { a: c.c, b: c.c, normal: c.normal }; api.updateGhost(x, y); } else nothingHere();
@@ -625,6 +622,21 @@ export function createWorld(api) {
     el.style.transform = `translate(${cx() + Math.cos(a) * R}px, ${cy() - Math.sin(a) * R}px) translate(-50%, -50%) rotate(${-a}rad)`;
   }
 
+  // Letting go of a wheel: the size you pulled it to stays in the bar, the other three will be the same.
+  function leaveRim(n) {
+    const r = api.placeRim();
+    if (!r) { sound('no'); return; }
+    if (r.size !== S.rim) { bar[w.slot] = 'rim:' + r.size; save(); useItem(); holdItem(); drawBar(); }
+    afterBuild(n);
+    if (r.on !== 'floor') sound('stick');
+    if (!told.rim) { told.rim = true; api.toast(r.on === 'shaft' ? 'La ruota gira col motore. Quando la macchina è pronta: P, poi E per salire e guidare.' : r.on === 'hole' ? 'Qui la ruota gira libera. Su un motore N20 o TT invece spinge.' : 'Ruota posata sul prato: per montarla guarda l\'albero di un motore o un foro.'); }
+  }
+  // How far you have looked away since you pressed, in sizes: up or to a side makes it bigger, down smaller.
+  function rimSteps() {
+    const far = S.rimDraft.far, dx = Math.abs(short(w.yaw - press.yaw)) * far, dy = (w.pitch - press.pitch) * far, g = Math.hypot(dx, Math.max(dy, 0)) + Math.min(dy, 0);
+    return Math.sign(g) * Math.floor((Math.abs(g) + 2) / 10);
+  }
+
   const strung = () => api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.');
   function nothingHere() { sound('no'); api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
   // Carrying: a click takes, another leaves. Holding the button down and letting go works too.
@@ -660,7 +672,8 @@ export function createWorld(api) {
     const pr = press, held = performance.now() - pr.t > 260 && Math.hypot(w.yaw - pr.yaw, w.pitch - pr.pitch) > 0.05;
     press = null;
     if (running()) return;
-    if (S.blockDraft) { const near = S.blockDraft.a; api.placeBlock(); if (count() > pr.n) holdToBeam(pr.onto, near); afterBuild(pr.n); }
+    if (S.rimDraft) leaveRim(pr.n);
+    else if (S.blockDraft) { const near = S.blockDraft.a; api.placeBlock(); if (count() > pr.n) holdToBeam(pr.onto, near); afterBuild(pr.n); }
     else if (S.draw && !pr.second && held) { // pressed on a hole, looked elsewhere, let go: the beam goes from one to the other
       api.updateGhost(cx(), cy()); api.onClick(cx(), cy());
       S.draw = null; afterBuild(pr.n);
@@ -676,7 +689,7 @@ export function createWorld(api) {
   // Step back from what you were drawing. True if there was something.
   function stepBack() {
     if (S.carry) { api.carry.cancel(); cues.clear(); press = null; useItem(); sound('pop'); }
-    else if (S.blockDraft) { S.blockDraft = null; press = null; }
+    else if (S.blockDraft || S.rimDraft) { S.blockDraft = S.rimDraft = null; press = null; }
     else if (S.draw) S.draw = null;
     else if (S.stringDraft) { S.stringDraft.anchors.pop(); if (!S.stringDraft.anchors.length) S.stringDraft = null; api.updateNodes(); }
     else return false;
@@ -729,16 +742,37 @@ export function createWorld(api) {
   // as seen from where you stand. What you hold turns in your hand, what you look at where it is.
   const extent = (parts) => { const b = docBounds({ parts, pulleys: [], winches: [] }); return b && { at: [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2), r: clamp(Math.hypot(...b.max.map((v, k) => v - b.min[k])) * 0.56, 9, 70) }; };
   const tiltAxis = () => (Math.abs(Math.cos(w.yaw)) >= Math.abs(Math.sin(w.yaw)) ? 0 : 1);
+  // A piece you are about to place that has a front: R and T turn that one, not what is behind it.
+  function ready() {
+    const it = item();
+    if (S.carry || w.step || running()) return null;
+    if (it.tool === 'servo') return S.hover ? { part: () => api.servoCandidate(S.hover) } : null;
+    // looking at one like it, you mean that one
+    if (stillOn() || !(it.toy === 'skittle' ? !aim : (it.toy === 'ramp' || it.toy === 'magnet') && !aim?.obj[it.toy])) return null;
+    const c = api.blockCellAt(cx(), cy());
+    return c && { part: () => api.pieceAt(c), point: new THREE.Vector3(...c.c) };
+  }
+  const rimFree = () => !S.carry && !w.step && !!item().rim && !aim && S.hover?.t === 'floor' && !stillOn();
   function turning() { // what R and T act on now
     if (S.carry) return S.carry.parts;
-    if (item().tool === 'servo' && S.hover) return null;
+    if (ready() || rimFree()) return null;
     const p = stillOn() || S.doc.parts.find((q) => aim?.coll === 'parts' && q.id === aim.id);
     return p ? [p] : null;
   }
   function turn(how, dir = 1) {
-    if (running() || S.draw || S.stringDraft || S.blockDraft) return;
-    if (!S.carry && item().tool === 'servo' && S.hover) { // the servo you are about to mount: from now on you hold a real one
-      if (!api.carry.fresh(api.servoCandidate(S.hover))) return;
+    if (running() || S.draw || S.stringDraft || S.blockDraft || S.rimDraft) return;
+    if (rimFree()) { // the wheel you are about to put on the grass: R turns it round, T lays it down and up again
+      S.rimLay = how === 'yaw' ? (S.rimLay === 0 ? 1 : 0) : S.rimLay === 2 ? 0 : 2;
+      api.updateGhost(cx(), cy());
+      const { w: r } = api.rimCandidate(S.hover), e = extent([r]);
+      if (!spin) cues.flash(how === 'yaw' ? 2 : tiltAxis(), e.at, e.r);
+      sound('turn'); drawTip();
+      return;
+    }
+    const q = ready();
+    if (q) { // from now on you hold a real one
+      const p = q.part();
+      if (!api.carry.fresh(p, q.point)) return;
       api.updateGhost(cx(), cy()); api.carry.update(cx(), cy());
     }
     if (S.carry) {
@@ -962,7 +996,7 @@ export function createWorld(api) {
     w.step = null;
     if (w.slot !== HAND) w.last = w.slot;
     w.slot = (i + bar.length) % bar.length;
-    press = null;
+    press = null; S.rimLay = 0;
     useItem(); holdItem(); drawBar(); drawTip();
   }
   // Q: the hand, and back to what you had.
@@ -1020,17 +1054,21 @@ export function createWorld(api) {
     }
     if (S.draw) return [it.name, [['L', 'finisce qui'], ['Shift', 'angoli più fini'], ['D', 'annulla']]];
     if (S.stringDraft) { const n = S.stringDraft.anchors.length; return [`${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', 'passa anche di qui'], ['F', 'finisci'], ['D', 'togli l\'ultimo punto']]]; }
+    if (S.rimDraft) return [`Ruota ${WHEELS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.blockDraft) return [it.name, [['L', 'tieni premuto e guarda più in là per allungarlo'], ['D', 'annulla']]];
     if (w.step) return [it.name, [['L', 'posalo sulla sagoma'], ...(placed < 3 ? [['W A S D', 'cammina'], ['Spazio', 'salta']] : []), ['Z', 'annulla'], ['H', 'chiudi la guida']]];
     const part = aim?.coll === 'parts', list = [];
     if (aim?.obj.fixed) return [it.name, it.tool === 'select' ? [] : [['L', it.act]]];
-    if (it.tool !== 'select' || aim) list.push(['L', it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero' : it.act]);
+    if (it.tool !== 'select' || aim) list.push(['L', it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : it.rim && S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirla' : it.act]);
     if (handy()) {
       if (part) list.push(['D', 'prendi tutta la macchina'], ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['K', 'metti nel garage']);
       else if (aim) list.push(['F', 'impostazioni']);
       return [it.name, list.length ? list : [['L', 'guarda un pezzo e prendilo'], ['Q', 'torna a costruire']]];
     }
     if (it.tool === 'servo' && S.hover) list.push(['R', 'giralo'], ['T', 'ribaltalo'], ...(aim ? [['D', 'rompi']] : []));
+    else if (rimFree()) list.push(['R', 'gira'], ['T', S.rimLay === 2 ? 'raddrizza' : 'sdraia']);
+    else if (ready()) list.push(['R', 'gira'], ['T', 'ribalta'], ...(aim ? [['D', 'rompi']] : []));
+    else if (part && it.rim) { const of = isServo(aim.obj) ? 'il motore' : isBeam(aim.obj) ? 'la trave' : aim.obj.wheel ? 'la ruota' : 'il blocco'; list.push(['Q', 'mano'], ['R', `gira ${of}`], ['T', `ribalta ${of}`], ['F', 'impostazioni'], ['D', 'rompi']); }
     else if (part) list.push(['Q', 'mano'], ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['D', 'rompi']);
     else if (aim) list.push(['F', 'impostazioni'], ['D', 'rompi']);
     return [it.name, list];
@@ -1077,7 +1115,7 @@ export function createWorld(api) {
     root.dataset.state = s;
     $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans'; $('wHelp').hidden = s !== 'help';
     spin = null; cues.clear();
-    if (s !== 'play') { frame.visible = false; if (S.carry) stepBack(); if (S.drag) letGo(); w.keys.clear(); breaking = 0; if (S.blockDraft) S.blockDraft = null; useUp(); }
+    if (s !== 'play') { frame.visible = false; if (S.carry) stepBack(); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; useUp(); }
     if (s === 'menu') drawMenu();
   }
   // Right after Esc the browser refuses the mouse for about a second: that is not a real refusal, so ask again.
@@ -1286,7 +1324,7 @@ export function createWorld(api) {
     if (ride.on) ride.zoom(d);
     else if (running()) { if (S.drag && press) press.dist = clamp(press.dist - d * 8, 25, 400); else turnMotor(-d, 5); }
     else if (S.carry) turn('roll', d);
-    else if (!S.blockDraft) setSlot(w.slot + d);
+    else if (!S.blockDraft && !S.rimDraft) setSlot(w.slot + d);
   }, { passive: false });
 
   window.addEventListener('keydown', (e) => {
@@ -1447,6 +1485,7 @@ export function createWorld(api) {
       showAim();
       if (running()) { if (S.drag && press) { S.drag.target.copy(view.camera.position).addScaledVector(aimVec(), press.dist).multiplyScalar(0.001); if (S.drag.target.z < FLOOR.z / 1000) S.drag.target.z = FLOOR.z / 1000; } }
       else if (S.carry) api.carry.update(cx(), cy());
+      else if (S.rimDraft) { if (press && now - press.t > 160) api.pullRim(rimSteps()); }
       else if (S.blockDraft) { if (press && now - press.t > 160) api.dragBlock(cx(), cy()); }
       else if (S.tool !== 'select') { if (guide.target && guideAim()) api.clearGhost(); else api.updateGhost(cx(), cy()); }
     }
