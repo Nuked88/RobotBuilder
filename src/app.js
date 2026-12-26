@@ -5,6 +5,7 @@ import { challengeDoc } from './challenges.js';
 import { View, THREE, stringColor } from './scene.js';
 import { ViewCube } from './viewcube.js';
 import { initPhysics, Sim, stringRoute } from './physics.js';
+import { struck } from './rope.js';
 import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
 import { openStore, lastProjectId, setLastProjectId, saveFile } from './storage.js';
 import { servoParams } from './mjcf.js';
@@ -247,6 +248,7 @@ function runPreview() {
   }
   S.warnings = [...warnings, ...interferences(S.doc)];
   S.mass = S.preview ? S.preview.massProps().mass : 0;
+  for (const l of document.querySelectorAll('[data-len]')) if (S.preview) l.querySelector('.num').textContent = `${fmt(S.preview.tendonLength(+l.dataset.len) * 1000, 1)} mm`;
   drawStrings();
   renderWarnings();
   renderControls();
@@ -274,8 +276,8 @@ function drawStrings() {
   if (sim) {
     for (const s of S.doc.strings) {
       const p = sim.tendonPath(s.id);
-      if (p) { const mm = p.map((q) => q.map((v) => v * 1000)); mm.wraps = p.wraps; paths.set(s.id, mm); }
-      if (S.mode === 'run') tensions[s.id] = sim.tension(s.id);
+      if (p) { const mm = p.map((q) => q.map((v) => v * 1000)); mm.wraps = p.wraps; mm.loose = p.loose; paths.set(s.id, mm); }
+      if (S.mode === 'run') { const T = sim.tension(s.id), was = (sim.shown ||= {})[s.id] ?? T; tensions[s.id] = sim.shown[s.id] = was + (T - was) * 0.3; } // steadier than the eye would see it
       const w = s.anchors.find((a) => a.t === 'winch');
       const wo = w && S.doc.winches.find((x) => x.id === w.id);
       s.fmaxRef = wo ? winchForce(wo) : 3;
@@ -816,26 +818,23 @@ function loosePoint(sx, sy) {
   return pointAnchor(s.point && s.distance < far * 3 ? s.point : s.ray.at(far, new THREE.Vector3()));
 }
 const ways = new Map();
-function wayOf(list, kind) {
-  const key = view.edition + kind + JSON.stringify(list), known = ways.get(key);
+function wayOf(list, kind, touch = true) {
+  const key = view.edition + kind + touch + JSON.stringify(list), known = ways.get(key);
   if (known) return known;
   if (ways.size > 30) ways.clear();
   const at = (a) => anchorPos(S.doc, a), end = list[list.length - 1];
   // no string can end on a pulley: until it goes on, it stops at the rim
   const full = end?.t === 'pulley' && at(end) ? [...list.slice(0, -1), pointAnchor(at(end))] : list;
-  const real = stringRoute(S.doc, full, kind);
+  const real = stringRoute(S.doc, full, kind, touch);
   const way = { list, pts: real || full.map(at).filter(Boolean).map((p) => [p.x, p.y, p.z]), on: real ? real.on : null };
   ways.set(key, way);
   return way;
 }
-// Strings do not bump into pieces: if one is in the way, say so before the click. Only solid pieces the
-// string is not tied to.
+// A string goes round what it finds in its way. Where it cannot, or was told not to, it runs through: say
+// so before the click. Only solid pieces the string is not tied to.
 function throughSolid(way) {
-  if (way.through !== undefined) return way.through;
-  const own = new Set(way.list.map((a) => a.part)), solids = S.doc.parts.filter((p) => !isBeam(p) && !p.wheel && !own.has(p.id)).map((p) => solidBox(p));
-  const inside = (q) => solids.some((b) => q.every((v, k) => v > b.min[k] + 0.8 && v < b.max[k] - 0.8));
-  way.through = way.pts.some((a, i) => { const b = way.pts[i + 1]; if (!b) return false; const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 2); return Array.from({ length: n }, (_, j) => a.map((v, k) => v + ((b[k] - v) * (j + 0.5)) / n)).some(inside); });
-  return way.through;
+  const own = new Set(way.list.map((a) => a.part));
+  return (way.through ??= struck(S.doc.parts.filter((p) => !own.has(p.id)), way.pts));
 }
 // On a joint the side of a pulley is a choice (it says which way the joint bends): there we keep the
 // one you point at. Everywhere else the string simply goes round it.
@@ -2147,7 +2146,7 @@ function removeNode(i) {
 // {list, text, way}. list is null if nothing can come of it.
 function nodeTo(s, d, h, sx, sy) {
   const n = s.anchors.length, at = d.plus ? d.i + 1 : d.i, end = !d.plus && (at === 0 || at === n - 1), name = (k) => k + 1;
-  const as = (list, more) => ({ list, way: wayOf(list, s.kind), at, ...more });
+  const as = (list, more) => ({ list, way: wayOf(list, s.kind, s.touch), at, ...more });
   const without = d.plus ? s.anchors : s.anchors.filter((_, k) => k !== at);
   let a = targetToAnchor(h);
   if (a && !anchorPos(S.doc, a)) a = null;
@@ -2156,21 +2155,21 @@ function nodeTo(s, d, h, sx, sy) {
     if (d.plus) return as(s.anchors, { text: 'Resta com\'era', idle: true });
     if (!end) return as(without, { text: 'Non passa più di qui', gone: true });
     const far = s.anchors.slice(); far[at] = loosePoint(sx, sy);
-    return { list: null, way: wayOf(at ? far : far.reverse(), s.kind), at, loose: true, text: 'Legalo a un pezzo o al prato' };
+    return { list: null, way: wayOf(at ? far : far.reverse(), s.kind, s.touch), at, loose: true, text: 'Legalo a un pezzo o al prato' };
   }
   const list = d.plus ? [...s.anchors.slice(0, at), a, ...s.anchors.slice(at)] : s.anchors.map((x, k) => (k === at ? a : x));
   const twin = [at - 1, at + 1].find((k) => list[k] && sameAnchor(a, list[k]));
   if (twin !== undefined) { // onto its neighbour: the two become one
     const bad = pathProblem(without);
-    return bad ? { list: null, way: wayOf(s.anchors, s.kind), at, text: bad } : as(without, { text: d.plus ? 'Passa già di qui' : `Si unisce al punto ${name(d.plus || twin < at ? twin : twin - 1)}`, idle: d.plus, gone: !d.plus });
+    return bad ? { list: null, way: wayOf(s.anchors, s.kind, s.touch), at, text: bad } : as(without, { text: d.plus ? 'Passa già di qui' : `Si unisce al punto ${name(d.plus || twin < at ? twin : twin - 1)}`, idle: d.plus, gone: !d.plus });
   }
   const bad = pathProblem(list);
-  if (bad) return { list: null, way: wayOf(s.anchors, s.kind), at, text: bad };
+  if (bad) return { list: null, way: wayOf(s.anchors, s.kind, s.touch), at, text: bad };
   let fit = fitSides(list, [at]);
   if (fit[at].t === 'pulley' && d.flip) fit[at] = { ...fit[at], sx: -fit[at].sx, sz: -fit[at].sz, keep: true };
-  let way = wayOf(fit, s.kind);
+  let way = wayOf(fit, s.kind, s.touch);
   // the pulleys beside it: one it no longer leans on is taken from the other side
-  if (way.on) { const near = [at - 1, at + 1].filter((k) => fit[k]?.t === 'pulley' && !way.on.has(fit[k].id)); if (near.length) { fit = fitSides(fit, near); way = wayOf(fit, s.kind); } }
+  if (way.on) { const near = [at - 1, at + 1].filter((k) => fit[k]?.t === 'pulley' && !way.on.has(fit[k].id)); if (near.length) { fit = fitSides(fit, near); way = wayOf(fit, s.kind, s.touch); } }
   const off = fit[at].t === 'pulley' && way.on && !way.on.has(fit[at].id), odd = !off && throughSolid(way);
   return { list: fit, way, at, text: `${name(at)} · ${anchorLabel(a)}${off ? ': da questa parte non la tocca' : odd ? ', attraverso un pezzo' : ''}`, off: off || odd };
 }
@@ -2212,14 +2211,14 @@ function endNodeDrag() {
 }
 // Moving pieces about can leave a pulley on the wrong side of its string. `leaning` says which strings
 // lean on which pulleys now; `refit` puts back round them those that no longer do.
-const leaning = () => new Map(S.doc.strings.filter((s) => s.anchors.some((a) => a.t === 'pulley')).map((s) => [s.id, wayOf(s.anchors, s.kind).on]));
+const leaning = () => new Map(S.doc.strings.filter((s) => s.anchors.some((a) => a.t === 'pulley')).map((s) => [s.id, wayOf(s.anchors, s.kind, s.touch).on]));
 function refit(was) {
   let any = false;
   for (const s of S.doc.strings) {
-    const on = was?.get(s.id), now = on?.size && wayOf(s.anchors, s.kind).on;
+    const on = was?.get(s.id), now = on?.size && wayOf(s.anchors, s.kind, s.touch).on;
     if (!now) continue;
     const off = s.anchors.map((a, i) => (a.t === 'pulley' && on.has(a.id) && !now.has(a.id) ? i : -1)).filter((i) => i >= 0), list = off.length ? fitSides(s.anchors, off) : null;
-    if (list && off.some((i) => wayOf(list, s.kind).on?.has(list[i].id))) { s.anchors = list; any = true; }
+    if (list && off.some((i) => wayOf(list, s.kind, s.touch).on?.has(list[i].id))) { s.anchors = list; any = true; }
   }
   if (any) commit();
 }
@@ -2233,7 +2232,7 @@ function aimStrand(id, point) {
     on.forEach((o, k) => { if (o && Math.abs(o.s - me.s) < best) { best = Math.abs(o.s - me.s); i = k; } });
     const k = on.findIndex((o, j) => o && on[j + 1] && me.s >= o.s && me.s <= on[j + 1].s), long = k < 0 ? 0 : on[k + 1].s - on[k].s;
     const plus = k >= 0 && end > 1 && best > Math.min(8, long * 0.35), a = s.anchors[i];
-    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], end: !plus && (i === 0 || i === s.anchors.length - 1), pulley: !plus && a.t === 'pulley', off: !plus && a.t === 'pulley' && wayOf(s.anchors, s.kind).on?.has(a.id) === false };
+    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], end: !plus && (i === 0 || i === s.anchors.length - 1), pulley: !plus && a.t === 'pulley', off: !plus && a.t === 'pulley' && wayOf(s.anchors, s.kind, s.touch).on?.has(a.id) === false };
   }
   if (was || S.strand) updateNodes();
 }
@@ -3032,8 +3031,11 @@ function renderInspector() {
     } else if (!onWinch) {
       numProp('Rigidezza (0 = non si allunga)', o.stiffness ?? 0, 0, 100000, 100, (v) => { if (v > 0) o.stiffness = v; else delete o.stiffness; }, 'N/m');
     }
+    const tc = add(`<label class="prop"><span>Tocca le cose che incontra</span><input type="checkbox" ${o.touch !== false ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
+    tc.querySelector('input').onchange = (e) => { pushUndo(); if (e.target.checked) delete o.touch; else o.touch = false; commit(); };
+    add(`<p class="empty">${o.touch !== false ? 'Gira attorno ai pezzi, li spinge quando è teso e cade quando è molle.' : 'Passa attraverso tutto, come se le cose non ci fossero.'}</p>`);
     const sim = S.mode === 'run' ? S.sim : S.preview;
-    if (sim) info('Lunghezza', `${fmt(sim.tendonLength(o.id) * 1000, 1)} mm`);
+    if (sim) info('Lunghezza', `${fmt(sim.tendonLength(o.id) * 1000, 1)} mm`).dataset.len = o.id;
     if (S.mode === 'run' && S.sim) info('Tensione', `${fmt(S.sim.tension(o.id), 2)} N`);
     const count = (...t) => o.anchors.filter((a) => t.includes(a.t)).length;
     const parts = [[count('guide'), 'occhiell', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);

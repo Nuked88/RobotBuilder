@@ -830,7 +830,7 @@ export class View {
         this.stringLines.set(s.id, line);
       }
       const xray = line.userData.xray;
-      const drawn = s.kind === 'elastic' ? zigzag(pts, line.userData) : pts;
+      const drawn = s.kind === 'elastic' ? (pts.loose ? curls(pts) : zigzag(pts, line.userData)) : pts;
       const flat = drawn.flat();
       if (line.geometry.attributes.instanceStart?.count !== drawn.length - 1) {
         line.geometry.dispose();
@@ -890,7 +890,7 @@ export class View {
     const winchAtStart = s.anchors[0]?.t === 'winch';
     const winchAtEnd = s.anchors[s.anchors.length - 1]?.t === 'winch';
     let marks = line.userData.marks;
-    this.updateSliding(s, line, pts, sim, !winchAtStart && !winchAtEnd && s.kind !== 'elastic');
+    this.updateSliding(s, line, pts, sim, !winchAtStart && !winchAtEnd && s.kind !== 'elastic' && s.anchors.length > 2);
     if (!winchAtStart && !winchAtEnd) { if (marks) marks.visible = false; if (line.userData.arrow) line.userData.arrow.visible = false; return; }
     const path = winchAtStart ? pts : [...pts].reverse(); // from the winch to the tied end
     if (!marks) {
@@ -1162,6 +1162,16 @@ export class View {
 
 // Elastic drawn as a spring: each straight stretch gets a fixed number of coils, chosen the first
 // time it is drawn, so the coils open up as the band stretches.
+// An elastic lying loose: small curls all along it.
+function curls(pts) {
+  const out = [pts[0]];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], x = b[0] - a[0], y = b[1] - a[1], L = Math.hypot(x, y) || 1;
+    for (const [t, e] of [[0.25, 1.4], [0.75, -1.4]]) out.push([a[0] + x * t + (-y / L) * e, a[1] + y * t + (x / L) * e, a[2] + (b[2] - a[2]) * t]);
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
 function zigzag(pts, store) {
   const segs = pts.length - 1;
   if (!store.coils || store.coils.length !== segs) {
@@ -1212,6 +1222,7 @@ export function stringStyle(s, T, sim, identity, schema) {
   if (T === undefined || sim === null) return { color: identity, dashed: false, width: schema ? base + 1.2 : base };
   const ref = s.fmaxRef || 10;
   const x = Math.min(1, T / ref);
+  if (T < 0.005 && s.touch !== false) return { color: identity, dashed: false, width: schema ? base + 1.2 : base - 0.4 };
   if (T < 0.005) return { color: schema ? identity : '#8b919b', dashed: true, width: 2.6 };
   if (schema) return { color: identity, dashed: false, width: base + 1 + 3 * x };
   const c = new THREE.Color().setHSL(0.58 - 0.58 * x, 0.85, 0.55);

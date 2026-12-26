@@ -2,12 +2,34 @@
 import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
 import { qMul, qRot } from './model.js';
+import { Strands } from './strands.js';
+import { struck, around } from './rope.js';
 
 let mj = null;
 export async function initPhysics() {
   if (!mj) mj = await loadMujoco();
   return mj;
 }
+
+// The way round a pulley between two points of it (m): what goes between them, ends left out.
+function arc(data, g, a, p) {
+  const X = data.geom_xmat, C = data.geom_xpos, c = [C[3 * g], C[3 * g + 1], C[3 * g + 2]], ax = [X[9 * g + 2], X[9 * g + 5], X[9 * g + 8]];
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const ra = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], rp = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+  const ha = dot(ra, ax), hp = dot(rp, ax);
+  const e1 = [ra[0] - ha * ax[0], ra[1] - ha * ax[1], ra[2] - ha * ax[2]];
+  const r = Math.hypot(...e1) || 1e-9;
+  e1[0] /= r; e1[1] /= r; e1[2] /= r;
+  const e2 = [ax[1] * e1[2] - ax[2] * e1[1], ax[2] * e1[0] - ax[0] * e1[2], ax[0] * e1[1] - ax[1] * e1[0]];
+  const d = Math.atan2(dot(rp, e2), dot(rp, e1)); // signed angle from a to p, the short way round
+  const steps = Math.max(2, Math.ceil(Math.abs(d) / 0.2)), out = [];
+  for (let s = 1; s < steps; s++) {
+    const ang = (d * s) / steps, h = ha + ((hp - ha) * s) / steps, cs = Math.cos(ang) * r, sn = Math.sin(ang) * r;
+    out.push([c[0] + cs * e1[0] + sn * e2[0] + h * ax[0], c[1] + cs * e1[1] + sn * e2[1] + h * ax[1], c[2] + cs * e1[2] + sn * e2[2] + h * ax[2]]);
+  }
+  return out;
+}
+function round(pts, bend) { pts.wraps.push(pts.length + Math.floor((bend.length + 1) / 2) - 1); pts.push(...bend); }
 
 function tendonLine(data, t) {
   const adr = data.ten_wrapadr[t], num = data.ten_wrapnum[t];
@@ -17,30 +39,10 @@ function tendonLine(data, t) {
   pts.geoms = new Set(); // and which pulleys those are
   for (let k = 0; k < num; k++) {
     const i = adr + k;
-    const p = [xp[3 * i], xp[3 * i + 1], xp[3 * i + 2]];
+    const p = [xp[3 * i], xp[3 * i + 1], xp[3 * i + 2]], last = pts[pts.length - 1];
     const o = obj[i];
-    if (o >= 0 && k > 0 && obj[i - 1] === o) {
-      pts.geoms.add(o);
-      // second tangent point on a pulley: draw the arc around its axis
-      const g = o, X = data.geom_xmat;
-      const c = [data.geom_xpos[3 * g], data.geom_xpos[3 * g + 1], data.geom_xpos[3 * g + 2]];
-      const ax = [X[9 * g + 2], X[9 * g + 5], X[9 * g + 8]];
-      const a = pts[pts.length - 1];
-      const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-      const ra = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], rp = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-      const ha = dot(ra, ax), hp = dot(rp, ax);
-      const e1 = [ra[0] - ha * ax[0], ra[1] - ha * ax[1], ra[2] - ha * ax[2]];
-      const r = Math.hypot(...e1) || 1e-9;
-      e1[0] /= r; e1[1] /= r; e1[2] /= r;
-      const e2 = [ax[1] * e1[2] - ax[2] * e1[1], ax[2] * e1[0] - ax[0] * e1[2], ax[0] * e1[1] - ax[1] * e1[0]];
-      const d = Math.atan2(dot(rp, e2), dot(rp, e1)); // signed angle from a to p, the short way round
-      const steps = Math.max(2, Math.ceil(Math.abs(d) / 0.2));
-      for (let s = 1; s < steps; s++) {
-        const ang = (d * s) / steps, h = ha + ((hp - ha) * s) / steps, cs = Math.cos(ang) * r, sn = Math.sin(ang) * r;
-        pts.push([c[0] + cs * e1[0] + sn * e2[0] + h * ax[0], c[1] + cs * e1[1] + sn * e2[1] + h * ax[1], c[2] + cs * e1[2] + sn * e2[2] + h * ax[2]]);
-        if (s === Math.floor(steps / 2)) pts.wraps.push(pts.length - 1);
-      }
-    }
+    if (o >= 0 && k > 0 && obj[i - 1] === o) { pts.geoms.add(o); round(pts, arc(data, o, last, p)); } // second tangent point on a pulley
+    else if (last && Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) + Math.abs(p[2] - last[2]) < 1e-7) continue; // a spare point
     pts.push(p);
   }
   return pts;
@@ -48,20 +50,37 @@ function tendonLine(data, t) {
 
 // Where a string through these anchors really runs in the design, before there is one: points in mm,
 // and in `on` the pulleys it leans on. Only the pieces it touches are compiled, so it is quick.
-export function stringRoute(doc, anchors, kind = 'string') {
+export function stringRoute(doc, anchors, kind = 'string', touch = true) {
   if (!mj || anchors.length < 2) return null;
   const has = (k) => new Set(anchors.map((a) => a[k])), parts = has('part'), ids = has('id');
-  const small = { ...doc, parts: doc.parts.filter((p) => parts.has(p.id)), pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors }] };
+  const small = { ...doc, pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors, touch }] };
+  let out = null;
+  try {
+    for (let n = 0; n < 4; n++) {
+      small.parts = doc.parts.filter((p) => parts.has(p.id));
+      const next = routeIn(small);
+      if (!next) return out;
+      out = next;
+      // something else in the way: once more, with that and what stands around it
+      const rest = doc.parts.filter((p) => !parts.has(p.id));
+      if (!touch || !struck(rest, out)) break;
+      for (const p of around(rest, out, 45)) parts.add(p.id);
+    }
+  } catch { /* what we have */ }
+  return out;
+}
+function routeIn(doc) {
   let m = null, d = null;
   try {
-    const { xml, meta } = buildMJCF(small);
+    const { xml, meta } = buildMJCF(doc);
     if (!meta.strings[0]) return null;
     m = mj.MjModel.from_xml_string(xml); d = new mj.MjData(m);
-    mj.mj_forward(m, d);
+    const own = new Strands(mj, doc, meta);
+    if (own.any) { own.bind(m, d); own.lay(); } else mj.mj_forward(m, d);
     const line = tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), out = line.map((p) => p.map((v) => v * 1000));
-    out.on = new Set(small.pulleys.filter((w) => line.geoms.has(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
+    out.on = new Set(doc.pulleys.filter((w) => line.geoms.has(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
     return out;
-  } catch { return null; } finally { d?.delete(); m?.delete(); }
+  } finally { d?.delete(); m?.delete(); }
 }
 
 export class Sim {
@@ -71,7 +90,8 @@ export class Sim {
     const first = buildMJCF(doc);
     const m1 = mj.MjModel.from_xml_string(first.xml);
     const d1 = new mj.MjData(m1);
-    mj.mj_forward(m1, d1);
+    this.strands = new Strands(mj, doc, first.meta);
+    if (this.strands.any) { this.strands.bind(m1, d1); this.strands.lay(); } else mj.mj_forward(m1, d1);
     const lengths = {};
     for (const [sid, info] of Object.entries(first.meta.strings)) {
       const id = mj.mj_name2id(m1, mj.mjtObj.mjOBJ_TENDON.value, info.tendon);
@@ -86,6 +106,7 @@ export class Sim {
     this.lengths = lengths;
     this.model = mj.MjModel.from_xml_string(built.xml);
     this.data = new mj.MjData(this.model);
+    if (this.strands.any) this.strands.bind(this.model, this.data);
     const id = (type, name) => mj.mj_name2id(this.model, mj.mjtObj[type].value, name);
     this.bodyId = {};
     for (const [pid, name] of Object.entries(this.meta.parts)) this.bodyId[pid] = id('mjOBJ_BODY', name);
@@ -155,6 +176,8 @@ export class Sim {
   // What hangs from it, how far it still is from the last pulley (m). Infinity if nothing hangs.
   left(r) {
     if (!r.stop) return Infinity;
+    const legs = this.strands.legs(r.sid);
+    if (legs) { const l = legs[r.first ? legs.length - 1 : 0]; return Math.hypot(...l.a.map((v, k) => v - l.b[k])) - r.stop; }
     const D = this.data, x = D.wrap_xpos, n = D.ten_wrapnum[r.t], i = D.ten_wrapadr[r.t] + (r.first ? n - 1 : 0), j = i + (r.first ? -1 : 1);
     return Math.hypot(x[3 * i] - x[3 * j], x[3 * i + 1] - x[3 * j + 1], x[3 * i + 2] - x[3 * j + 2]) - r.stop;
   }
@@ -228,7 +251,7 @@ export class Sim {
   step(seconds, drag) {
     const dt = this.model.opt.timestep;
     const n = Math.min(400, Math.max(1, Math.round(seconds / dt)));
-    const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([, t]) => t >= 0);
+    const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([sid, t]) => t >= 0 && this.doc.strings.some((s) => String(s.id) === sid && s.anchors.some((a) => a.t === 'pulley')));
     const ctrl = this.data.ctrl, qvel = this.data.qvel, dofs = Object.values(this.servoDof), reel = new Set(Object.values(this.actId));
     for (let i = 0; i < n; i++) {
       const pull = this.magnets.some((m) => m.on);
@@ -254,10 +277,11 @@ export class Sim {
         for (const [k, v] of was) X[k] = v;
         this.stir.clear();
       } else mj.mj_step(this.model, this.data);
+      if (this.strands.any) { this.strands.update(dt); for (const b of this.strands.fresh || []) this.stir.add(b); }
       for (const d of dofs) this.travel += Math.abs(qvel[d]) * dt;
       // a string that jumps to the far side of a pulley changes length by millimetres in one
       // half-millisecond step, far faster than anything can move: remember it, the app warns
-      tids.forEach(([sid, t], j) => { if (Math.abs(L[t] - before[j]) > 0.002) this.snaps.add(sid); });
+      tids.forEach(([sid, t], j) => { if (Math.abs(L[t] - before[j]) > 0.002 && !this.strands.moved(sid)) this.snaps.add(sid); });
     }
     this.time = this.data.time;
   }
@@ -272,7 +296,16 @@ export class Sim {
   // Polyline of a string's current path (m), wrapping arcs included.
   tendonPath(sid) {
     const t = this.tendonId[sid];
-    return t === undefined || t < 0 ? null : tendonLine(this.data, t);
+    if (t === undefined || t < 0) return null;
+    const r = this.strands.lies(sid);
+    if (!r) return tendonLine(this.data, t);
+    const pts = []; pts.wraps = []; pts.geoms = new Set(); pts.loose = true;
+    r.legs.forEach((l, i) => {
+      const own = l.chain.points();
+      if (r.arcs[i]) { const g = r.items[i].geom; pts.geoms.add(g); round(pts, arc(this.data, g, pts[pts.length - 1], own[0])); }
+      pts.push(...(i && !r.arcs[i] ? own.slice(1) : own));
+    });
+    return pts;
   }
 
   // Tension in newtons (>= 0).

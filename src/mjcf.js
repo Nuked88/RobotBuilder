@@ -146,6 +146,8 @@ export function buildMJCF(doc, opts = {}) {
 
   // ---- things hanging off bodies (sites, pulleys) ---------------------------
   const extras = new Map([[G, []]]);
+  let reached = null; // one point on every body, for the strings that touch things
+  const reachAll = () => (reached ||= [addSite(G, [0, 0, 0]), ...[...members.keys()].filter((c) => c !== gc).map((c) => addSite(repOf(c), poses.get(repOf(c)).pos)), addSite(G, [0, 0, 0])].map((n) => `<site site="${n}"/>`).join(''));
   for (const p of doc.parts) extras.set(p.id, []);
   const mountNode = (item) => {
     const mt = mountOf(doc, item);
@@ -167,29 +169,30 @@ export function buildMJCF(doc, opts = {}) {
   let siteN = 0;
   const addSite = (node, p) => {
     const name = `s${++siteN}`;
-    extras.get(node).push(`<site name="${name}" pos="${fm(localPt(poses.get(node), arr(p)))}" size="0.0008"/>`);
+    extras.get(node).push(`<site name="${name}" pos="${fm(localPt(poses.get(node), Array.isArray(p) ? p : arr(p)))}" size="0.0008"/>`);
     return name;
   };
   for (const s of doc.strings) {
     const items = [];
+    const point = (node, p) => items.push({ kind: 'site', node, p, name: addSite(node, p) });
     let winch = null;
     s.anchors.forEach((a, k) => {
       if (a.t === 'hole' || a.t === 'guide') {
         const part = partById.get(a.part);
         if (!part || !isBeam(part)) return;
-        items.push({ kind: 'site', name: addSite(part.id, a.t === 'hole' ? holeWorld(part, a.i) : guideWorld(part, a.i, a.side)) });
+        point(part.id, a.t === 'hole' ? holeWorld(part, a.i) : guideWorld(part, a.i, a.side));
       } else if (a.t === 'pt') {
         const part = partById.get(a.part);
-        if (part) items.push({ kind: 'site', name: addSite(part.id, localToWorld(part, a.p)) });
+        if (part) point(part.id, localToWorld(part, a.p));
       } else if (a.t === 'board') {
-        items.push({ kind: 'site', name: addSite(G, { x: a.x, y: -BEAM_W / 2, z: a.z }) });
+        point(G, { x: a.x, y: -BEAM_W / 2, z: a.z });
       } else if (a.t === 'world') {
-        items.push({ kind: 'site', name: addSite(G, { x: a.p[0], y: a.p[1], z: a.p[2] }) });
+        point(G, { x: a.p[0], y: a.p[1], z: a.p[2] });
       } else if (a.t === 'winch') {
         const w = doc.winches.find((e) => e.id === a.id);
         if (!w) return;
         if ((k === 0 || k === s.anchors.length - 1) && !winch) winch = w;
-        items.push({ kind: 'site', name: addSite(meta.winches[w.id].node, wheelWorld(w)) });
+        point(meta.winches[w.id].node, wheelWorld(w));
       } else if (a.t === 'pulley') {
         const pul = doc.pulleys.find((e) => e.id === a.id);
         if (!pul) return;
@@ -199,7 +202,7 @@ export function buildMJCF(doc, opts = {}) {
         if (prev && prev.kind === 'geom') {
           // two pulleys in a row: put a pass-through point on their common tangent
           const mid = vadd(vscale(vadd(prev.c, c), 0.5), vscale(vadd(prev.side, side), (prev.pul.r + pul.r) / 4));
-          items.push({ kind: 'site', name: addSite(meta.pulleys[prev.pul.id].node, { x: mid[0], y: mid[1], z: mid[2] }) });
+          point(meta.pulleys[prev.pul.id].node, { x: mid[0], y: mid[1], z: mid[2] });
         }
         const sp = vadd(c, vscale(side, pul.r * 1.8));
         const sidesite = addSite(node, { x: sp[0], y: sp[1], z: sp[2] });
@@ -210,7 +213,22 @@ export function buildMJCF(doc, opts = {}) {
     while (items.length && items[items.length - 1].kind === 'geom') items.pop();
     if (items.length < 2) continue;
     const tname = `str${s.id}`;
-    const path = items.map((it) => (it.kind === 'site' ? `<site site="${it.name}"/>` : `<geom geom="${it.name}" sidesite="${it.sidesite}"/>`)).join('');
+    // A string that touches things has spare points on every free stretch, to be put where it bends over
+    // something (see rope.js); until then they sit on one of its own points and count for nothing. The
+    // branch at the end never pulls: it is there so that the string may come to push any body, and it is
+    // cut off as soon as the model is compiled.
+    const legs = [];
+    let path = '';
+    const xmlOf = (it) => (it.kind === 'site' ? `<site site="${it.name}"/>` : `<geom geom="${it.name}" sidesite="${it.sidesite}"/>`);
+    items.forEach((it, i) => {
+      path += xmlOf(it);
+      const next = items[i + 1];
+      if (s.touch === false || !next) return;
+      const home = it.kind === 'site' ? it : next, spare = Array.from({ length: Math.max(3, Math.min(8, Math.floor(40 / items.length))) }, () => addSite(home.node, home.p));
+      legs.push({ from: it.name, to: next.name, home: home.name, before: home === it, spare });
+      path += spare.map((n) => `<site site="${n}"/>`).join('');
+    });
+    if (legs.length) path += `<pulley divisor="1000000"/>${reachAll()}`;
     const rest = L0[s.id];
     let attrs = '';
     if (s.kind === 'elastic') {
@@ -222,7 +240,7 @@ export function buildMJCF(doc, opts = {}) {
       attrs = s.stiffness > 0 ? ` stiffness="${f(s.stiffness)}" springlength="0 ${f(rest)}"` : ` limited="true" range="0 ${f(rest)}"`;
     }
     tendonXml.push(`<spatial name="${tname}" width="0.0006" damping="0.3"${attrs}>${path}</spatial>`);
-    meta.strings[s.id] = { tendon: tname, kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
+    meta.strings[s.id] = { tendon: tname, legs, size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
     if (winch) {
       const fmax = winchForce(winch);
       const len = rest ?? 0.1;

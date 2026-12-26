@@ -34,7 +34,7 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 
 Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo partono da qualsiasi faccia, anche dal fianco di una trave. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
 
-**Fili.** Con il Filo clicchi i punti in ordine e finisci con F, o cambiando attrezzo. Prima di ogni clic vedi il percorso che farà davvero, archi sulle pulegge compresi, e attorno a una puleggia si dispone da solo dal lato in cui si appoggia (non sui giunti, dove il lato decide il verso in cui piegano). Se passa dentro un pezzo solido c'è scritto. Con un punto solo il filo ti aspetta finché non riprendi l'attrezzo. Nelle impostazioni (F) i numeri si trascinano col mouse e il destro li toglie.
+**Fili.** Con il Filo clicchi i punti in ordine e finisci con F, o cambiando attrezzo. Prima di ogni clic vedi il percorso che farà davvero, archi sulle pulegge compresi, e attorno a una puleggia si dispone da solo dal lato in cui si appoggia (non sui giunti, dove il lato decide il verso in cui piegano). Se trova un blocco in mezzo ci gira attorno, e se proprio non può c'è scritto. Con un punto solo il filo ti aspetta finché non riprendi l'attrezzo. Nelle impostazioni (F) i numeri si trascinano col mouse e il destro li toglie.
 
 ### La prova
 
@@ -53,6 +53,8 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 **Alla guida.** Una macchina con ruote montate su motori che girano di continuo (N20, TT) si guida con W A S D, senza decidere quale motore gira da che parte: il verso di ognuno si ricava da com'è montato, e si sterza come un carro armato. Shift dà tutta la velocità, C passa dalla vista da dietro a quella dal sedile, la rotella avvicina la vista, Spazio suona il clacson. Gli altri motori tengono i loro tasti.
 
 **Ruote.** Ce ne sono cinque misure, da 24 a 88 mm. Tenendo premuto mentre ne posi una la ingrandisci guardando in su o di lato, la rimpicciolisci guardando in giù, e la misura resta nella barra per le prossime. Sul prato R la gira e T la sdraia. Su un albero o un foro la direzione la decide lui, quindi lì R e T girano il motore o il pezzo che la porta. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
+
+**I fili toccano le cose.** In prova un filo teso si piega sugli spigoli, spinge quello che incontra e, se la forza basta, lo sposta o lo butta giù: lega una cassa a un paletto, trascinala attorno a dei birilli e il filo li falcia. Un filo molle cade, si appoggia e non spinge niente. Si spegne filo per filo nelle impostazioni (F), con "Tocca le cose che incontra". I fili non si toccano tra loro, e una trave attraversata già mentre costruisci conta come infilata.
 
 **Verricelli.** Avvolgono il filo finché c'è qualcosa da tirare e si fermano da soli a fine corsa. Su un carico sciolto, come una cassa appesa, tirano con poco più del suo peso, così non lo sbattono contro la puleggia. Un meccanismo, come un dito, ha invece tutta la forza.
 
@@ -154,4 +156,4 @@ npm run build      # build statica in dist/
 npm run artifact   # build per la pagina claude.ai (artifact/)
 ```
 
-Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti).
+Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/rope.js` e `src/strands.js` (il corpo dei fili: dove si piegano e cosa spingono), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti).
