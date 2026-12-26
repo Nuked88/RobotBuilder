@@ -200,8 +200,10 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     if (!C) return;
     const g = C.grip, near = g ? stray(g) : 0;
     if (g?.still) { stay(g); return; }
+    // how far your arm goes, along the ground: a little further to put it on a piece
+    const e = view.camera.position, reach = Math.max(170, C.dist * 1.25, e.z * 2), away = (p) => Math.hypot(p.x - e.x, p.y - e.y);
     if (near) {
-      const x = sx + g.dx * near, y = sy + g.dy * near, q = view.pickSurface(sx, sy).id;
+      const x = sx + g.dx * near, y = sy + g.dy * near, r = view.pickSurface(sx, sy), q = r.point && away(r.point) < reach * 1.4 ? r.id : undefined;
       // point at a piece and it goes right there; what was behind it all along does not count, and
       // on the piece it rests on it just slides along
       if (q !== undefined && (q === g.to.id ? view.pickSurface(x, y).id !== q : q !== g.behind)) C.grip = null;
@@ -209,9 +211,9 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     }
     let s = view.pickSurface(sx, sy);
     let h = hoverTarget(sx, sy, { shafts: C.kind === 'beam' || C.kind === 'group' || C.kind === 'rim', sides: C.kind !== 'wheel' && C.kind !== 'rim' });
-    const eye = s.ray.origin, reach = Math.max(170, C.dist * 1.25, eye.z * 2);
-    if (h ? h.t === 'floor' && Math.hypot(s.point.x - eye.x, s.point.y - eye.y) > reach : !s.point && s.ray.direction.z < 0.14) { // the far meadow, or just above it: on the grass, no further than your arm
-      const q = s.ray.direction, k = reach / (Math.hypot(q.x, q.y) || 1), p = { x: Math.min(FLOOR.x1, Math.max(FLOOR.x0, snapP(eye.x + q.x * k))), y: Math.min(FLOOR.y1, Math.max(FLOOR.y0, snapP(eye.y + q.y * k))), z: FLOOR.z };
+    const piece = h ? h.t !== 'floor' : s.id !== undefined, at = h && piece ? toWorld(h.n, h.x, h.z, h.layer) : s.point;
+    if (at ? away(at) > reach * (piece ? 1.4 : 1) : s.ray.direction.z < 0.14) { // too far, or just above the meadow: on the grass, no further than your arm
+      const q = s.ray.direction, k = reach / (Math.hypot(q.x, q.y) || 1), p = { x: Math.min(FLOOR.x1, Math.max(FLOOR.x0, snapP(e.x + q.x * k))), y: Math.min(FLOOR.y1, Math.max(FLOOR.y0, snapP(e.y + q.y * k))), z: FLOOR.z };
       s = { ray: s.ray, distance: reach, point: p, normal: { x: 0, y: 0, z: 1 } };
       h = { t: 'floor', n: 'z', x: p.x, z: p.y, layer: 0, sgn: 1, d: 0 };
     }
@@ -302,6 +304,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     if (C.onto && !C.ids.has(C.onto.id)) C.link = find(C.onto);
     C.link ||= find('G');
     if (!C.link) for (const o of others) if ((C.link = find(o))) break;
+    if (!C.link && C.parts.some((p) => contact(p, 'G'))) C.link = { how: 'stand', to: 'G' }; // a motor on its own wheel
   }
 
   // Everything that is not in your hand, ready to be asked "is what I hold inside something?"

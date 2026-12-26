@@ -429,7 +429,7 @@ export function createWorld(api) {
         else if (!to) label('In aria: nella prova cadrà', 'warn');
         else if (c.main.toy && !c.whole) label('Appoggiata, resta libera', 'ok');
         else if (c.rolls && to !== 'G') label('Poggia qui, sulle sue ruote', 'ok');
-        else label(to === 'G' ? (c.whole ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
+        else label(to === 'G' ? (c.whole || c.link.how === 'stand' ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
       }
       drawTip();
       return;
