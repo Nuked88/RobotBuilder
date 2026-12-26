@@ -22,6 +22,7 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | R tenuto + mouse | La vista si ferma e il mouse gira il pezzo: di lato gira, su e giù ribalta |
 | Rotella, frecce | Con un pezzo in mano: la rotella inclina una trave di 15° alla volta e ruota di lato gli altri pezzi, le frecce girano e ribaltano |
 | V | Prende in mano una copia del pezzo (con Shift, di tutta la macchina) |
+| K | Mette nel garage la macchina che guardi |
 | F | Impostazioni del pezzo che guardi, di fianco alla scena: misure, colore, peso, modello, limiti dei perni, fili |
 | Z | Annulla |
 | F mentre tiri un filo | Finisce il filo |
@@ -37,6 +38,7 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 | R F, T G, Y H… | Ogni motore ha due tasti, avanti e indietro, scritti sulla sua scheda in basso. Se ne possono tenere premuti più insieme. Si cambiano nelle impostazioni del motore (F), dove c'è anche **Scatta e torna indietro** |
 | Shift + tasto | Il motore va alla sua velocità massima |
 | Rotella | Muove il motore scelto (1-9) |
+| V | Accende e spegne la calamita (B, N, Z per altre calamite) |
 | E | Sali sulla macchina che guardi, e di nuovo E per scendere |
 | Invio | Ricomincia subito la prova da capo, anche stando a bordo |
 | Tasto sinistro | Afferra un pezzo, un altro clic lo lascia. La rotella lo avvicina o allontana |
@@ -47,15 +49,21 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 
 **Ruote.** Nell'inventario ce ne sono tre misure. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
 
-Nell'inventario, sotto **Da spostare**, ci sono casse, cassette e una palla: restano libere, e una macchina le può spingere, alzare o buttare giù. Le casse hanno i fori, quindi ci si può fissare una trave.
+**Calamita.** Una piastra che si attacca ai pezzi come un blocco. Accesa con V attira le cose sciolte entro circa 3 cm e le tiene finché non la spegni.
+
+Nell'inventario, sotto **Parco giochi**, ci sono casse, cassette, una palla, birilli e una rampa. A parte la rampa restano liberi, e una macchina li può spingere, alzare o buttare giù. Le casse hanno i fori, quindi ci si può fissare una trave. La rampa sale nella direzione in cui guardi e con F se ne cambiano lunghezza e altezza. **Parco giochi** nel menu apre un prato con una gru già pronta, un ponte, i birilli e le casse.
+
+### Garage
+
+K salva la macchina che guardi (o la più vicina) in **Il mio garage**, in cima ai pezzi (E). Da lì un clic te la mette in mano in qualsiasi prato e in qualsiasi sfida: la giri con R e la posi dove guardi. Si può rinominare e togliere. Il garage si salva come i progetti.
 
 ### Costruisci con me
 
-Dal menu (Esc): una macchinina da guidare, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
+Dal menu (Esc): una macchinina da guidare, una gru con la calamita, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
 
 ### Sfide
 
-Nel menu ci sono sei sfide: buttare giù una torre, fare gol, alzare una cassa, posarla su un tavolo, lanciare una palla lontano, guidare sotto tre porte. La scena è già pronta, si costruisce la macchina e contano solo i motori. Vincere vale una stella, farlo in fretta o lontano due o tre; il record resta salvato nel browser. **H** mostra, con le stesse sagome, una macchina che ci riesce (la tua viene messa da parte e Z la riporta).
+Nel menu ci sono nove sfide: buttare giù una torre, fare gol, fare strike, alzare una cassa, posarla su un tavolo, tirarla fuori da un deposito, parcheggiare in cima a una rampa, lanciare una palla lontano, guidare sotto tre porte. La scena è già pronta, si costruisce la macchina e contano solo i motori. Vincere vale una stella, farlo in fretta o lontano due o tre; il record resta salvato nel browser. **H** mostra, con le stesse sagome, una macchina che ci riesce (la tua viene messa da parte e Z la riporta). Nelle sfide alla guida il tuo giro migliore torna come un fantasma azzurro, e a ogni porta leggi quanto sei avanti o indietro.
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera.
 

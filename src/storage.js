@@ -23,6 +23,7 @@ class LocalStore {
   async save(id, name, doc) { const all = lsRead(); all[id] = { name, doc, updatedAt: Date.now() }; lsWrite(all); }
   async remove(id) { const all = lsRead(); delete all[id]; lsWrite(all); }
 }
+const GARAGE = 'garage'; // the one document that is not a project
 
 class RemoteStore {
   constructor(db, uid) {
@@ -33,7 +34,7 @@ class RemoteStore {
   col() { return this.db.collection('data/users/' + this.uid); }
   async list() {
     const snap = await withTimeout(this.col().get(), 10000);
-    return snap.docs.map((d) => ({ id: d.id, name: d.data()?.name || 'Senza nome', updatedAt: d.data()?.updatedAt || 0 })).sort((a, b) => b.updatedAt - a.updatedAt);
+    return snap.docs.filter((d) => d.id !== GARAGE).map((d) => ({ id: d.id, name: d.data()?.name || 'Senza nome', updatedAt: d.data()?.updatedAt || 0 })).sort((a, b) => b.updatedAt - a.updatedAt);
   }
   async load(id) {
     const s = await withTimeout(this.col().doc(id).get(), 10000);
@@ -46,6 +47,11 @@ class RemoteStore {
     await withTimeout(this.col().doc(id).set({ name, doc: JSON.stringify(doc), updatedAt: Date.now() }), 15000);
   }
   async remove(id) { await this.local.remove(id); await this.col().doc(id).delete(); }
+  async loadGarage() {
+    const s = await withTimeout(this.col().doc(GARAGE).get(), 10000);
+    return s.exists ? JSON.parse(s.data().doc) : [];
+  }
+  async saveGarage(list) { await withTimeout(this.col().doc(GARAGE).set({ name: 'Garage', doc: JSON.stringify(list), updatedAt: Date.now() }), 15000); }
 }
 
 function withTimeout(p, ms) {

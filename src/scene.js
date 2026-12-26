@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
   P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
-  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
+  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, rampCorners, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -305,9 +305,53 @@ export class View {
     return { g, mat };
   }
 
+  // A slope, in the frame of its block. Same six corners as in the physics.
+  rampGeometry(p) {
+    this.rampGeo ||= new Map();
+    const key = JSON.stringify([p.s, p.ramp]);
+    if (this.rampGeo.has(key)) return this.rampGeo.get(key);
+    const c = rampCorners(p), mid = [0, 1, 2].map((k) => c.reduce((s, v) => s + v[k], 0) / 6), pos = [], uv = [];
+    for (const f of [[0, 1, 3, 2], [2, 3, 5, 4], [0, 1, 5, 4], [0, 2, 4], [1, 3, 5]]) {
+      const v = f.map((i) => new THREE.Vector3(...c[i])), n = v[1].clone().sub(v[0]).cross(v[2].clone().sub(v[0])).normalize();
+      if (n.dot(v[0].clone().sub(new THREE.Vector3(...mid))) < 0) { v.reverse(); n.negate(); }
+      const e = v[1].clone().sub(v[0]).normalize(), g = n.clone().cross(e);
+      for (let i = 1; i + 1 < v.length; i++) for (const q of [v[0], v[i], v[i + 1]]) { pos.push(q.x, q.y, q.z); const d = q.clone().sub(v[0]); uv.push(d.dot(e) / 16, d.dot(g) / 16); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    g.userData.edges = new THREE.EdgesGeometry(g);
+    this.rampGeo.set(key, g);
+    return g;
+  }
+  gripTexture() { // a slightly rough board
+    if (this.gripTex) return this.gripTex;
+    const c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = c.height = 64;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64); x.fillStyle = 'rgba(0,0,0,.16)';
+    for (const [i, j] of [[0, 0], [1, 1]]) x.fillRect(i * 32 + 4, j * 32 + 12, 24, 8);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return (this.gripTex = t);
+  }
+  // The plate of a crane: steel, a red ring, a copper heart, and a halo when it is on.
+  magnetMeshes(p) {
+    const g = new THREE.Group(), k = p.s.indexOf(Math.min(...p.s)), w = Math.min(...p.s.filter((_, i) => i !== k)) * P, h = p.s[k] * P;
+    const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45, metalness: 0.2 }), steel = new THREE.MeshStandardMaterial({ color: '#454b55', roughness: 0.4, metalness: 0.5 }), copper = new THREE.MeshStandardMaterial({ color: '#d98b3a', roughness: 0.35, metalness: 0.5 });
+    const cyl = (r, t, m) => { const q = new THREE.Mesh(this.discGeo ||= new THREE.CylinderGeometry(1, 1, 1, 40), m); q.scale.set(r, t, r); g.add(q); return q; };
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(w - 0.3, h - 1.8, w - 0.3), steel); g.add(plate);
+    cyl(w / 2 - 1.8, h - 0.4, mat); cyl(w / 2 - 5, h - 0.3, steel); cyl(w / 2 - 6.4, h - 0.2, copper);
+    const halo = cyl(w / 2 + 1.6, h + 2.4, this.haloMat ||= new THREE.MeshBasicMaterial({ color: 0x55d8ff, transparent: true, opacity: 0.42, depthWrite: false }));
+    halo.visible = false; halo.raycast = () => {}; halo.userData.flat = true;
+    if (k === 0) g.rotation.z = Math.PI / 2; else if (k === 2) g.rotation.x = Math.PI / 2;
+    return { g, mat, halo };
+  }
+  setMagnet(id, on) { const h = this.objects.get(id)?.halo; if (h) h.visible = on; }
+
   // Crates and balls: one picture per face, planks with the holes you can pin a beam to.
   toyGeometry(kind, n) {
     this.toyGeo ||= new Map();
+    if (kind === 'skittle') return this.skittleGeo ||= new THREE.LatheGeometry([[0, 0], [5, 0], [5.6, 1], [6.3, 7], [6.2, 11], [4.4, 17], [3, 21.5], [3, 23], [4.1, 27], [3.6, 30], [2, 31.5], [0, 31.9]].map(([r, z]) => new THREE.Vector2(r, z)), 28).rotateX(Math.PI / 2).translate(P / 2, P / 2, -P / 2);
     const key = (kind === 'ball' ? 'o' : 'c') + n, w = n * P - 0.3, c = ((n - 1) * P) / 2;
     if (!this.toyGeo.has(key)) this.toyGeo.set(key, (kind === 'ball' ? new THREE.SphereGeometry(w / 2, 36, 24) : new THREE.BoxGeometry(w, w, w)).translate(c, c, c));
     return this.toyGeo.get(key);
@@ -319,7 +363,9 @@ export class View {
     const S = 256, c = document.createElement('canvas'), x = c.getContext('2d');
     c.width = c.height = S;
     x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
-    if (kind === 'ball') { // panels, so you see it roll
+    if (kind === 'skittle') { // the two red rings round the neck
+      x.fillStyle = '#e0301e'; for (const u of [0.5, 0.62]) x.fillRect(0, S * (1 - u) - 9, S, 14);
+    } else if (kind === 'ball') { // panels, so you see it roll
       x.fillStyle = '#f6efe2';
       for (let i = 0; i < 4; i++) x.fillRect((i * S) / 4, 0, S / 8, S);
       x.fillStyle = 'rgba(20,20,24,.85)'; x.fillRect(0, S / 2 - 7, S, 14);
@@ -393,7 +439,7 @@ export class View {
   // One piece in its own frame: {g, mat}, and for a servo the horn that turns with its shaft.
   partMesh(p) {
     const g = new THREE.Group();
-    let mat, horn;
+    let mat, horn, halo;
     if (p.toy) {
       mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: p.toy === 'heavy' ? 0.4 : 0.7, metalness: p.toy === 'heavy' ? 0.35 : 0, map: this.toyTexture(p.toy, p.s[0]) });
       g.add(new THREE.Mesh(this.toyGeometry(p.toy, p.s[0]), mat));
@@ -401,6 +447,15 @@ export class View {
       const m = this.rimMeshes(Math.max(...p.s), wheelAxis(p), p.color);
       mat = m.mat; m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
       g.add(m.g);
+    } else if (p.magnet) {
+      const m = this.magnetMeshes(p);
+      ({ mat, halo } = m); m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
+      g.add(m.g);
+    } else if (p.ramp) {
+      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8, map: this.gripTexture() });
+      const geo = this.rampGeometry(p), edges = new THREE.LineSegments(geo.userData.edges, this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+      edges.raycast = () => {};
+      g.add(new THREE.Mesh(geo, mat), edges);
     } else if (isBlock(p)) {
       mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[1], roughness: 0.55, map: this.blockTexture() });
       const geo = this.blockGeometry(p.s);
@@ -417,7 +472,7 @@ export class View {
       mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[(p.layer - 1) % BEAM_COLORS.length], roughness: 0.45, metalness: 0.0 });
       g.add(new THREE.Mesh(this.beamGeometry(p.holes), mat), new THREE.Mesh(this.guideGeometry(p.holes), mat));
     }
-    return { g, mat, horn };
+    return { g, mat, horn, halo };
   }
 
   // ---------------------------------------------------------------- document
@@ -428,12 +483,12 @@ export class View {
     this.objects.clear();
     const horns = [];
     for (const p of doc.parts) {
-      const { g, mat, horn } = this.partMesh(p);
+      const { g, mat, horn, halo } = this.partMesh(p);
       if (horn) horns.push([p, horn]);
       g.traverse((m) => { if (m.isMesh) { m.castShadow = !m.userData.flat; m.receiveShadow = true; m.userData.id = p.id; m.userData.kind = 'part'; } });
       this.placePart(g, p);
       this.world.add(g);
-      this.objects.set(p.id, { group: g, kind: 'part', mat, home: g });
+      this.objects.set(p.id, { group: g, kind: 'part', mat, halo, home: g });
     }
     // what turns with a servo shaft rides on the first piece it drives
     for (const [p, horn] of horns) {

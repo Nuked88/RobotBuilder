@@ -7,11 +7,14 @@ import { buildScenery, treeBoxes } from './scenery.js';
 import { groundAt, WORLD_EDGE } from './terrain.js';
 import {
   P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds,
-  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, motorName, wheelAt,
+  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece,
 } from './model.js';
-import { carveCell, sceneTree } from './ops.js';
+import { carveCell, extract, sceneTree } from './ops.js';
+import { pictures } from './pictures.js';
+import { createGarage } from './garage.js';
+import { park } from './park.js';
 import { createCues } from './cues.js';
-import { CHALLENGES } from './challenges.js';
+import { CHALLENGES, challengeDoc } from './challenges.js';
 import { createNoise, createGame, result, starsOf, ICE } from './play.js';
 import { createGuide, itemFor } from './guide.js';
 import { createRide } from './driver.js';
@@ -29,17 +32,19 @@ const servo = (m) => ({ key: 'servo:' + m, tool: 'servo', model: m, name: motorN
 const rim = (n) => ({ key: 'rim:' + n, tool: 'block', rim: n, name: 'Ruota ' + WHEELS[n], tip: 'Sull\'albero di un motore gira con lui, su un foro gira libera', act: 'monta' });
 const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro la monta', act: 'monta su un foro' });
 const toy = (k) => ({ key: 'toy:' + k, tool: 'block', toy: k, name: TOYS[k].name, tip: 'Resta libera: nella prova la puoi spingere, alzare o buttare giù', act: 'posa' });
+const magnet = { key: 'magnet', tool: 'block', toy: 'magnet', name: 'Calamita', tip: 'Nella prova V la accende e la spegne: attira casse, palle e birilli e li tiene', act: 'attacca' };
+const ramp = { key: 'ramp', tool: 'block', toy: 'ramp', name: 'Rampa', tip: 'Sale nella direzione in cui guardi. Con F cambi lunghezza e altezza', act: 'posa, sale davanti a te' };
 const CATALOG = [
   ['Blocchi', BLOCK_COLORS.map(block)],
   ['Travi e perni', [
     { key: 'beam', tool: 'beam', name: 'Trave', tip: 'Clic dove inizia, clic dove finisce. Resta fissata', act: 'comincia da qui' },
     pin('hinge', 'Clic su un foro: da lì il pezzo può girare', 'rendi girevole questo foro'), pin('weld', 'Clic su un foro: i pezzi restano bloccati', 'blocca questo foro'), pin('servo', 'Clic su un foro: un motore generico', 'metti un motore in questo foro')]],
   ['Ruote', Object.keys(WHEELS).map(Number).map(rim)],
-  ['Motori', [...Object.keys(SERVO_MODELS).map(servo), { key: 'winch', tool: 'winch', name: 'Verricello', tip: 'Clic su un foro, poi facci partire un filo', act: 'monta su un foro' }]],
+  ['Motori', [...Object.keys(SERVO_MODELS).map(servo), { key: 'winch', tool: 'winch', name: 'Verricello', tip: 'Clic su un foro, poi facci partire un filo', act: 'monta su un foro' }, magnet]],
   ['Fili e pulegge', [
     { key: 'string', tool: 'string', kind: 'string', name: 'Filo', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' },
     { key: 'elastic', tool: 'string', kind: 'elastic', name: 'Elastico', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' }, ...PULLEY_SIZES.map(pulley)]],
-  ['Da spostare', Object.keys(TOYS).map(toy)],
+  ['Parco giochi', [...Object.keys(TOYS).map(toy), ramp]],
   ['Mano', [{ key: 'hand', tool: 'select', name: 'Mano', tip: 'Clic prende il pezzo, clic lo lascia. Con Shift prendi tutta la macchina', act: 'prendi' }]],
 ];
 const ITEMS = new Map(CATALOG.flatMap(([, l]) => l).map((i) => [i.key, i]));
@@ -113,13 +118,14 @@ export function createWorld(api) {
   }
 
   // ---------------------------------------------------------------- challenges
-  const game = createGame({ S, view, panel: $('wQuest'), onWin() {
+  const game = createGame({ S, view, panel: $('wQuest'), moveSet: api.moveSet, onWin() {
     [660, 880, 990, 1320].forEach((f, i) => sound('note', i * 0.13, f));
     const at = view.camera.position.clone().addScaledVector(aimVec(), 60);
     for (const c of ['#ffd24a', '#e0453a', '#3d8bff', '#46c26a', '#ffffff']) burst(at, c, 16);
   }, onGate() { sound('note', 0, 880); sound('note', 0.1, 1175); } });
   const guide = createGuide({ S, view, pushUndo: api.pushUndo, commit: api.commit });
   const ride = createRide({ S, view, moveSet: api.moveSet });
+  const garage = createGarage(api.store);
   // pieces that belong to a challenge stay as they are
   function locked(o) {
     if (!o?.fixed) return false;
@@ -155,9 +161,8 @@ export function createWorld(api) {
     const std = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
     let size = 10;
     if (it.toy) {
-      const n = TOYS[it.toy].n, m = std(TOYS[it.toy].color), c = ((n - 1) * P) / 2;
-      m.map = view.toyTexture(it.toy, n);
-      const q = new THREE.Mesh(view.toyGeometry(it.toy, n), m); q.position.set(-c, -c, -c); g.add(q); size = n * P * 1.25;
+      const p = it.toy === 'magnet' ? magnetPart([0, 0, 0]) : it.toy === 'ramp' ? rampPart([0, 0, 0], [8, 6, 4], [1, 0, 0]) : toyPart(it.toy, [0, 0, 0]), q = view.partMesh(p).g;
+      q.position.set(...p.s.map((v) => (-(v - 1) * P) / 2)); g.add(q); size = Math.max(...p.s) * P * (it.toy === 'ramp' ? 1.35 : 1.25);
     } else if (it.rim) { g.add(view.rimMeshes(it.rim, 1, wheelAt('y', 0, 0, 0, it.rim).color).g); size = it.rim * P * 1.2; }
     else if (it.tool === 'block') {
       const m = std(it.color); m.map = view.blockTexture();
@@ -229,6 +234,7 @@ export function createWorld(api) {
         const o = view.objects.get(p.id)?.group;
         if (!o) continue;
         const still = isBlock(p) && Math.abs(o.quaternion.w) > 0.9999;
+        if (still && p.ramp) { for (const b of rampSteps(p)) if (near(b)) out.push(b); continue; }
         const far = isBeam(p) ? p.holes * P : isBlock(p) ? Math.hypot(...p.s) * P : 60;
         if (o.position.distanceTo(w.pos) > far + 60) continue;
         if (still) { const b = solidBox(p), d = [o.position.x - p.c[0], o.position.y - p.c[1], o.position.z - p.c[2]]; out.push({ min: b.min.map((v, k) => v + d[k]), max: b.max.map((v, k) => v + d[k]) }); continue; }
@@ -238,6 +244,7 @@ export function createWorld(api) {
         else { const h = servoSpec(p)?.body || [22, 12, 22]; for (let k = 1; k * P < h[2] + P; k++) cells.push([0, k * P, 0]); }
         for (const c of cells) { const b = cell(new THREE.Vector3(...c).applyQuaternion(o.quaternion).add(o.position), 3.6); if (near(b)) out.push(b); }
       } else if (isBeam(p)) { for (let i = 0; i < p.holes; i++) { const b = cell(holeWorld(p, i), 3.6); if (near(b)) out.push(b); } }
+      else if (p.ramp) { for (const b of rampSteps(p)) if (near(b)) out.push(b); }
       else { const b = solidBox(p); if (near(b)) out.push(b); }
     }
     return out;
@@ -348,7 +355,7 @@ export function createWorld(api) {
     let name = o.name;
     if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : o.kind === 'elastic' ? 'Elastico' : 'Filo';
     const a = { ...hit, coll: f.coll, obj: o, name };
-    if (f.coll === 'parts' && isBlock(o) && !o.toy && !o.fixed && hit.point && !running()) {
+    if (f.coll === 'parts' && isBlock(o) && !onePiece(o) && !o.fixed && hit.point && !running()) {
       const s = view.pickSurface(cx(), cy());
       if (s.id === o.id) a.cell = [s.point.x, s.point.y, s.point.z].map((v, k) => clamp(Math.round((v - [s.normal.x, s.normal.y, s.normal.z][k] * 2 - o.c[k]) / P), 0, o.s[k] - 1));
     }
@@ -381,6 +388,7 @@ export function createWorld(api) {
         if (c.bad) label(c.kind === 'wheel' && !c.socket ? 'Serve un foro libero' : 'Qui non ci sta', 'bad');
         else if (!to) label('In aria: nella prova cadrà', 'warn');
         else if (c.main.toy && !c.whole) label('Appoggiata, resta libera', 'ok');
+        else if (c.rolls && to !== 'G') label('Poggia qui, sulle sue ruote', 'ok');
         else label(to === 'G' ? (c.whole ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
       }
       drawTip();
@@ -440,8 +448,12 @@ export function createWorld(api) {
     press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, n };
     if (it.toy) {
       press = null;
-      if (!api.blockCellAt(x, y)) nothingHere();
-      else if (api.placeToy(x, y)) afterBuild(n);
+      const c = api.blockCellAt(x, y);
+      if (!c) nothingHere();
+      else if (api.placeToy(x, y)) {
+        if (it.toy === 'magnet') { holdToBeam(c.onto, c.c); if (!told.magnet) { told.magnet = true; api.toast('Nella prova V accende la calamita: attira le cose sciolte qui vicino e le tiene finché non premi di nuovo.'); } }
+        afterBuild(n);
+      }
     } else if (it.rim) {
       press = null;
       const r = api.placeRim(x, y);
@@ -525,10 +537,13 @@ export function createWorld(api) {
   }
   function closeGuide() { guide.end(); w.step = null; did.i = null; game.redraw(); $('wQuest').dataset.i = ''; useItem(); holdItem(); drawBar(); drawTip(); }
   // What you have done with the machine since the test began, for the last steps of a guide.
-  const did = { step: 0, i: null, end: 0, driven: 0, thrown: 0, motors: new Set() };
+  const did = { step: 0, i: null, end: 0, driven: 0, thrown: 0, lift: 0, dropped: false, motors: new Set() };
   function guideCtx() {
     if (running()) for (const p of S.doc.parts) if (p.toy === 'ball') { const o = view.objects.get(p.id)?.group; if (o) did.thrown = Math.max(did.thrown, Math.hypot(o.position.x - p.c[0], o.position.y - p.c[1])); }
-    return { running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size };
+    const held = running() ? S.sim.holding() : [];
+    for (const id of held) { const p = S.doc.parts.find((q) => q.id === id), o = view.objects.get(id)?.group; if (o) did.lift = Math.max(did.lift, o.position.z - p.c[2]); }
+    if (!running() || held.length) did.dropped = false; else if (did.lift > 5) did.dropped = true;
+    return { running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size, holding: held.length, lift: did.lift, dropped: did.dropped };
   }
   let guideHtml = '';
   function tickGuide(now, challenge) {
@@ -536,7 +551,8 @@ export function createWorld(api) {
     arrow(w.state === 'play' ? guide.target : null);
     if (!s) { guideHtml = ''; did.i = null; if (w.step) { w.step = null; useItem(); holdItem(); drawBar(); drawTip(); } return false; }
     const own = s.have.filter((p) => p && isServo(p)), all = api.motors();
-    const say = (t) => t.replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
+    const pull = all.find((m) => m.kind === 'magnet' && s.have.some((p) => p?.id === m.id));
+    const say = (t) => t.replace('{m}', letter(pull?.keys[0]) || 'il suo tasto').replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
     if (!running() && s.i !== did.i) { did.i = s.i; w.step = s.next ? itemFor(s.next) : null; if (w.step && !ITEMS.has(w.step)) w.step = bar[0]; useItem(); holdItem(); drawBar(); drawTip(); }
     if (challenge && running()) { game.hint = s.next ? '' : say(s.plan.how); guideHtml = ''; return false; }
     let body;
@@ -652,7 +668,7 @@ export function createWorld(api) {
   function pickItem() {
     if (!aim || running()) return;
     const o = aim.obj;
-    const key = aim.coll === 'parts' ? (o.toy ? 'toy:' + o.toy : o.wheel ? 'rim:' + Math.max(...o.s) : isBlock(o) ? 'block:' + o.color : isServo(o) ? 'servo:' + o.model : 'beam') : aim.coll === 'pins' ? 'pin:' + o.type : aim.coll === 'pulleys' ? 'pulley:' + o.r : aim.coll === 'winches' ? 'winch' : o.kind === 'elastic' ? 'elastic' : 'string';
+    const key = aim.coll === 'parts' ? (o.toy ? 'toy:' + o.toy : o.magnet ? 'magnet' : o.ramp ? 'ramp' : o.wheel ? 'rim:' + Math.max(...o.s) : isBlock(o) ? 'block:' + o.color : isServo(o) ? 'servo:' + o.model : 'beam') : aim.coll === 'pins' ? 'pin:' + o.type : aim.coll === 'pulleys' ? 'pulley:' + o.r : aim.coll === 'winches' ? 'winch' : o.kind === 'elastic' ? 'elastic' : 'string';
     if (!ITEMS.has(key)) return;
     const i = bar.indexOf(key);
     if (i >= 0) setSlot(i); else { bar[w.slot] = key; save(); setSlot(w.slot); }
@@ -724,7 +740,7 @@ export function createWorld(api) {
     api.startSim();
     if (!running()) return false;
     game.start();
-    Object.assign(did, { driven: 0, thrown: 0 }); did.motors.clear();
+    Object.assign(did, { driven: 0, thrown: 0, lift: 0, dropped: false }); did.motors.clear();
     return true;
   }
   // Once more from the start, without going back to building.
@@ -752,10 +768,12 @@ export function createWorld(api) {
     if (S.drag) letGo();
     if (climb(id, [a.x, a.y, 0])) { sound('note', 0, 520); sound('note', 0.08, 780); }
   }
+  // From behind you look a little down; with a magnet further down, to see what is under it.
+  const seatPitch = () => (ride.inside ? -0.15 : motors.some((m) => m.kind === 'magnet' && ride.info.set.has(m.id)) ? -0.62 : -0.34);
   function climb(id, look) {
     if (!ride.start(id, look)) return false;
     ride.info.look = look;
-    w.yaw = ride.info.yaw ?? w.yaw; w.pitch = ride.inside ? -0.15 : -0.34; w.sprint = false; idle = 9; warned = false;
+    w.yaw = ride.info.yaw ?? w.yaw; w.pitch = seatPitch(); w.sprint = false; idle = 9; warned = false;
     root.dataset.ride = '1'; drawBar(); drawTip();
     if (!ride.info.wheels.size) api.toast('Sei a bordo. Con W A S D guidi solo se ci sono ruote montate su motori N20 o TT.');
     return true;
@@ -778,7 +796,7 @@ export function createWorld(api) {
     w.pos.set(...r.at);
     // the view turns with the machine, and drifts back behind it when you leave the mouse alone
     w.yaw += r.spin; idle += dt;
-    if (idle > 1.1 && r.yaw !== undefined) { const k = 1 - Math.exp(-dt * (r.speed > 15 ? 2.2 : 0.8)), a = r.yaw - w.yaw; w.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k; w.pitch += ((ride.inside ? -0.15 : -0.34) - w.pitch) * k; }
+    if (idle > 1.1 && r.yaw !== undefined) { const k = 1 - Math.exp(-dt * (r.speed > 15 ? 2.2 : 0.8)), a = r.yaw - w.yaw; w.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k; w.pitch += (seatPitch() - w.pitch) * k; }
     if (r.over > 1.2 && !warned) { warned = true; api.toast('Ti sei ribaltato! Invio per ricominciare da capo.'); }
     if (S.paused) return;
     const go = (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0), side = (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0);
@@ -789,7 +807,9 @@ export function createWorld(api) {
     press = null; breaking = 0;
     motors = running() ? api.motors() : [];
     root.toggleAttribute('data-run', running());
-    if (!running()) { if (ride.on) getOff(true); did.i = null; game.stop(); setSlow(false); snapped.clear(); for (const id of iced) view.setHighlight(id, false); iced.clear(); useItem(); unstick(); }
+    gripped = 0;
+    for (const m of motors) if (m.kind === 'magnet') view.setMagnet(m.id, !!m.get());
+    if (!running()) { for (const p of S.doc.parts) if (p.magnet) view.setMagnet(p.id, false); if (ride.on) getOff(true); did.i = null; game.stop(); setSlow(false); snapped.clear(); for (const id of iced) view.setHighlight(id, false); iced.clear(); useItem(); unstick(); }
     holdItem(); drawBar(); drawTip();
   }
   // The piece at the crosshair or just beside it: a thin beam is hard to hit dead on.
@@ -847,6 +867,7 @@ export function createWorld(api) {
   function push(m, d, rate, dt) { pace(m, rate * 1.1); m.set(clamp(m.get() + d * rate * dt * S.speed, m.lo, m.hi)); }
   function drive(dt) {
     for (const m of motors) {
+      if (m.kind === 'magnet') continue; // on and off, see flip
       if (ride.on && ride.info.wheels.has(m.id)) continue; // these follow W A S D
       const d = held(m);
       if (!d && !snapped.has(m.id)) continue;
@@ -858,10 +879,25 @@ export function createWorld(api) {
       if (d) { turned = true; w.motor = motors.indexOf(m); }
     }
   }
+  // A magnet: one press on, one press off.
+  function flip(m, on = !m.get()) {
+    if (!!m.get() === on) return;
+    m.set(on ? 1 : 0); view.setMagnet(m.id, on);
+    sound('note', 0, on ? 196 : 147); sound('note', 0.05, on ? 294 : 98);
+    turned = true; w.motor = motors.indexOf(m); drawMotors();
+  }
+  let gripped = 0;
+  function tickMagnets() {
+    if (!motors.some((m) => m.kind === 'magnet')) return;
+    const n = S.sim.holding().length;
+    if (n > gripped) sound('stick');
+    gripped = n;
+  }
   function turnMotor(dir, amount, dt = 0) {
     const m = motors[w.motor], k = m?.spin ? 2 : m?.kind === 'servo' ? 1 : 0.4;
     if (!m) return;
     if (S.seq) api.stopSeq();
+    if (m.kind === 'magnet') { flip(m, dir > 0); return; }
     if (dt) push(m, dir, amount * k, dt);
     else { pace(m, 0); m.set(clamp(m.get() + dir * amount * k, m.lo, m.hi)); }
     turned = true;
@@ -905,18 +941,18 @@ export function createWorld(api) {
   }
   // What you can do right now, as keys to press: only the ones that make sense here.
   const MOUSE = (part) => `<svg viewBox="0 0 16 22" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="7"/>${{ L: '<path d="M8 1v8H1V8a7 7 0 0 1 7-7z"/>', D: '<path d="M8 1v8h7V8a7 7 0 0 0-7-7z"/>', W: '<rect class="on" x="6" y="4" width="4" height="7" rx="2"/>' }[part]}</svg>`;
+  const pulls = () => motors.filter((m) => m.kind === 'magnet' && m.keys.length).slice(0, 1).map((m) => [letter(m.keys[0]), m.get() ? 'spegni la calamita' : 'accendi la calamita']);
   function prompts() {
     const it = item();
     if (ride.on) {
-      const ks = barMotors().filter((m) => m.keys.length).slice(0, 2).map((m) => m.keys.map(letter).join(' '));
-      return ['Al volante', [...(ride.info.wheels.size ? [['W A S D', 'guida'], ['Shift', 'a tutta velocità']] : []), ...ks.map((k, i) => [k, i === ks.length - 1 ? 'muovi gli altri motori' : '']), ['C', ride.inside ? 'guarda da fuori' : 'guarda da dentro'], ['Invio', 'ricomincia'], ['E', 'scendi'], ['P', 'torna a costruire']]];
+      return ['Al volante', [...(ride.info.wheels.size ? [['W A S D', 'guida'], ['Shift', 'a tutta velocità']] : []), ['C', ride.inside ? 'guarda da fuori' : 'guarda da dentro'], ['Invio', 'ricomincia'], ['E', 'scendi'], ['P', 'torna a costruire']]];
     }
     if (running()) {
       if (S.drag) return ['Lo tieni', [['L', 'lascia'], ['D', 'congelalo lì'], ['W', 'avvicina o allontana'], ['P', 'torna a costruire']]];
       const up = aim?.coll === 'parts' && !ride.refuse(aim.id), rolls = motors.some((m) => m.spin);
-      const ks = motors.filter((m) => !m.spin || !rolls).slice(0, up || rolls ? 2 : 3).map((m) => m.keys.filter(Boolean).map(letter).join(' ')).filter(Boolean);
+      const ks = motors.filter((m) => m.kind !== 'magnet' && (!m.spin || !rolls)).slice(0, up || rolls ? 2 : 3).map((m) => m.keys.filter(Boolean).map(letter).join(' ')).filter(Boolean);
       return [S.speed < 1 ? 'Prova al rallentatore' : 'Prova in corso', [
-        ...(up || rolls ? [['E', rolls ? 'sali e guida' : 'sali']] : []), ...ks.map((k, i) => [k, i === ks.length - 1 ? (motors.length > 1 ? 'muovi i motori' : 'muovi il motore') : '']), ...(ks.length ? [['Shift', 'a tutta velocità']] : []),
+        ...(up || rolls ? [['E', rolls ? 'sali e guida' : 'sali']] : []), ...pulls(), ...ks.map((k, i) => [k, i === ks.length - 1 ? (motors.length > 1 ? 'muovi i motori' : 'muovi il motore') : '']), ...(ks.length ? [['Shift', 'a tutta velocità']] : []),
         ...(game.running ? [] : [['L', 'afferra'], ['D', aim && iced.has(aim.id) ? 'libera' : 'congela']]), ['X', S.speed < 1 ? 'velocità normale' : 'rallentatore'], ['Invio', 'ricomincia'], ['P', 'torna a costruire']]];
     }
     const c = S.carry;
@@ -931,7 +967,7 @@ export function createWorld(api) {
     const part = aim?.coll === 'parts', list = [];
     if (aim?.obj.fixed) return [it.name, it.tool === 'select' ? [] : [['L', it.act]]];
     if (it.tool !== 'select' || aim) list.push(['L', it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero' : it.act]);
-    if (it.tool === 'select' && part) list.push(['Shift + clic', 'tutta la macchina']);
+    if (it.tool === 'select' && part) list.push(['Shift + clic', 'tutta la macchina'], ['K', 'mettila nel garage']);
     if (it.tool === 'servo' && S.hover) list.push(['R', 'giralo'], ['T', 'ribaltalo'], ...(aim ? [['D', 'rompi']] : []));
     else if (part) list.push(...(it.tool === 'select' ? [] : [['G', 'prendi']]), ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['D', 'rompi']);
     else if (aim) list.push(['F', 'impostazioni'], ['D', 'rompi']);
@@ -1036,21 +1072,86 @@ export function createWorld(api) {
     for (const pf of api.PREFABS) {
       const b = document.createElement('button');
       b.innerHTML = '<span></span><small></small>'; b.children[0].textContent = pf.name; b.children[1].textContent = pf.sub;
-      b.onclick = () => { api.insertPrefab(pf); api.select(null); useItem(); goHome(); play(); };
+      b.onclick = () => inHand(pf.make());
       sec.lastChild.appendChild(b);
     }
     el.appendChild(sec);
+    drawGarage();
+    garage.sync().then((more) => { if (more && w.state === 'inv') drawGarage(); }).catch(() => { /* offline: what is in this browser */ });
+  }
+
+  // ---------------------------------------------------------------- the garage
+  // The machine you mean: the one you look at, else the nearest of those you have built.
+  function mine() {
+    const own = (p) => p && !p.fixed && !p.toy && !p.ramp, hit = aim?.coll === 'parts' && own(aim.obj) ? aim.obj : null;
+    let best = hit;
+    if (!best) for (let list = S.doc.parts.filter(own), i = 0, d = Infinity; i < list.length; i++) { const b = docBounds({ parts: [list[i]], pulleys: [], winches: [] }), q = Math.hypot((b.min[0] + b.max[0]) / 2 - w.pos.x, (b.min[1] + b.max[1]) / 2 - w.pos.y); if (q < d) { d = q; best = list[i]; } }
+    if (!best) return null;
+    const ids = api.moveSet(best.id, true).filter((o) => !o.fixed && !o.ramp).map((o) => o.id);
+    return ids.length ? extract(S.doc, ids) : null;
+  }
+  function stow() {
+    const doc = mine();
+    if (!doc) { api.toast('Qui non c\'è ancora una tua macchina da mettere nel garage.'); return null; }
+    if (doc.parts.length < 2) { api.toast('Un pezzo solo lo trovi già tra i pezzi: guarda una macchina intera.'); return null; }
+    const plan = PLANS.find((p) => S.doc.settings?.guide?.id === p.id && S.doc.settings.guide.built), { m, isNew } = garage.add(doc, plan && !garage.items().some((q) => q.name === plan.name) ? plan.name : '');
+    if (!m) { api.toast('Il garage è pieno: togli una macchina che non usi più.'); return null; }
+    sound(isNew ? 'done' : 'pick');
+    api.toast(isNew ? `"${m.name}" è nel garage. La ritrovi con E, in ogni prato e in ogni sfida.` : `Questa macchina è già nel garage: è "${m.name}".`);
+    return m;
+  }
+  // Out of the garage into your hand: a click leaves it where you look.
+  function inHand(doc) {
+    play();
+    placeCamera();
+    if (!api.hold(doc)) return;
+    api.updateGhost(cx(), cy()); api.carry.update(cx(), cy());
+    holdItem(); sound('pick'); drawTip();
+  }
+  function drawGarage() {
+    const el = $('wItems'), list = garage.items(), here = mine();
+    el.querySelector('.wgar')?.remove();
+    const sec = document.createElement('section');
+    sec.className = 'wgar';
+    sec.innerHTML = '<h3>Il mio garage</h3><div></div>';
+    if (here && here.parts.length > 1) {
+      const b = document.createElement('button');
+      b.className = 'add'; b.innerHTML = '<b>+</b><span>Metti nel garage la tua macchina</span>';
+      b.onclick = () => { if (stow()) drawGarage(); };
+      sec.lastChild.appendChild(b);
+    } else if (!list.length) sec.lastChild.outerHTML = '<p>Qui tieni le tue macchine: costruiscine una, guardala e premi K. Poi la richiami da qui in ogni prato e in ogni sfida.</p>';
+    const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts })));
+    for (const m of list) {
+      const d = document.createElement('div');
+      d.className = 'wcar';
+      d.innerHTML = `<button class="pick"><img alt="" src="${pic.get(m.id)}"></button><input maxlength="40" aria-label="Nome della macchina"><button class="del" title="Togli dal garage" aria-label="Togli dal garage">×</button>`;
+      const [pick, name, del] = d.children;
+      pick.title = 'Prendila in mano'; pick.setAttribute('aria-label', `Prendi ${m.name}`);
+      name.value = m.name;
+      name.onchange = () => { name.value = garage.rename(m.id, name.value) || m.name; };
+      name.onkeydown = (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.stopPropagation(); name.blur(); } };
+      pick.onclick = () => inHand(m.doc);
+      // one click takes it away, the same spot brings it back
+      del.onclick = () => {
+        garage.remove(m.id);
+        d.innerHTML = '<span>Tolta dal garage</span><button>Rimettila</button>'; d.classList.add('gone');
+        d.lastChild.onclick = () => { garage.restore(m); drawGarage(); };
+      };
+      sec.lastChild.appendChild(d);
+    }
+    el.prepend(sec);
   }
   function openChallenges() {
     setState('chal'); unlock();
     const el = $('wCards'), cur = game.now;
     el.innerHTML = '';
+    const pic = pictures(view, CHALLENGES.map((c) => ({ key: 'sfida:' + c.id, parts: challengeDoc(c).parts, zone: c.zone })));
     for (const c of CHALLENGES) {
       const b = document.createElement('button'), rec = game.best[c.id];
       b.dataset.id = c.id;
-      b.innerHTML = '<b></b><em></em><span></span><small></small>';
-      b.children[0].textContent = c.name; b.children[1].textContent = c.level; b.children[2].textContent = c.goal;
-      b.children[3].textContent = [rec === undefined ? 'Ancora da vincere' : `${starsOf(c, rec)} record ${result(c, rec)}`, cur === c ? 'è quella aperta: riprendi' : ''].filter(Boolean).join(' · ');
+      b.innerHTML = `<img alt="" src="${pic.get('sfida:' + c.id)}"><b></b><em></em><span></span><small></small>`;
+      b.children[1].textContent = c.name; b.children[2].textContent = c.level; b.children[3].textContent = c.goal;
+      b.children[4].textContent = [rec === undefined ? 'Ancora da vincere' : `${starsOf(c, rec)} record ${result(c, rec)}`, cur === c ? 'è quella aperta: riprendi' : ''].filter(Boolean).join(' · ');
       b.classList.toggle('won', rec !== undefined);
       b.onclick = () => { if (cur !== c) beginChallenge(c); play(); };
       el.appendChild(b);
@@ -1125,10 +1226,10 @@ export function createWorld(api) {
     if (c === 'Escape') { setState('menu'); return; } // only seen when the mouse is not locked
     if (e.ctrlKey || e.metaKey) { if (c === 'KeyZ' || c === 'KeyY') { e.preventDefault(); c === 'KeyY' || e.shiftKey ? api.redo() : api.undo(); useItem(); } return; }
     if (['Space', 'Tab', 'Quote', 'Slash', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(c)) e.preventDefault();
-    if (running() && byKey(c)) { w.keys.add(c); return; }
+    if (running() && byKey(c)) { const m = byKey(c); if (m.kind === 'magnet') { if (!e.repeat && !S.paused) flip(m); } else w.keys.add(c); return; }
     if (!e.repeat) {
       const now = performance.now();
-      if (ride.on && (c === 'Space' || c === 'KeyC')) { if (c === 'KeyC') { ride.swap(); w.pitch = ride.inside ? -0.15 : -0.34; drawTip(); } else { sound('note', 0, 392); sound('note', 0, 494); } return; } // the horn
+      if (ride.on && (c === 'Space' || c === 'KeyC')) { if (c === 'KeyC') { ride.swap(); w.pitch = seatPitch(); drawTip(); } else { sound('note', 0, 392); sound('note', 0, 494); } return; } // the horn
       if (c === 'Space') { if (now - lastSpace < 300) { w.fly = !w.fly; w.vel.z = 0; lastSpace = 0; api.toast(w.fly ? 'Voli: Spazio sale, Shift scende. Due colpi di Spazio per tornare a terra.' : 'Di nuovo a terra.'); } else lastSpace = now; }
       if (c === 'KeyW' && !ride.on) { if (now - lastW < 280) w.sprint = true; lastW = now; }
       if (/^Digit[1-9]$/.test(c)) { const i = +c[5] - 1; if (!running()) setSlot(i); else if (i < motors.length) { w.motor = i; drawMotors(); } }
@@ -1144,6 +1245,7 @@ export function createWorld(api) {
       else if (c === 'KeyG' && !running()) { if (S.carry) dropIt(); else take3d(); }
       else if (c === 'KeyV' && !running() && !S.carry) take3d(true);
       else if (c === 'KeyZ' && !running()) { if (!stepBack()) { api.undo(); useItem(); } }
+      else if (c === 'KeyK' && !running() && !S.carry) stow();
       else if (c === 'KeyC') goHome();
       else if (c === 'KeyM') { opt.sound = !opt.sound; save(); api.toast(opt.sound ? 'Suoni accesi.' : 'Suoni spenti.'); }
       else if (c === 'KeyH' && guide.open && !(running() && game.now)) { closeGuide(); api.toast('Guida chiusa. La ritrovi nel menu, in "Costruisci con me".'); }
@@ -1172,11 +1274,12 @@ export function createWorld(api) {
     setState('plans'); unlock();
     const el = $('wPlanCards');
     el.innerHTML = '';
+    const pic = pictures(view, PLANS.map((p) => ({ key: 'guida:' + p.id, parts: p.parts.filter((q) => q.toy !== 'crate') })));
     for (const p of PLANS) {
       const b = document.createElement('button');
       b.dataset.id = p.id;
-      b.innerHTML = '<b></b><em></em><span></span><small></small>';
-      b.children[0].textContent = p.name; b.children[1].textContent = p.level; b.children[2].textContent = p.sub; b.children[3].textContent = `${p.parts.length} pezzi`;
+      b.innerHTML = `<img alt="" src="${pic.get('guida:' + p.id)}"><b></b><em></em><span></span><small></small>`;
+      b.children[1].textContent = p.name; b.children[2].textContent = p.level; b.children[3].textContent = p.sub; b.children[4].textContent = `${p.parts.length} pezzi`;
       b.onclick = () => { openGuide(p.id); play(); };
       el.appendChild(b);
     }
@@ -1185,6 +1288,7 @@ export function createWorld(api) {
   $('wCostruisci').onclick = openPlans;
   $('wPlansClose').onclick = () => setState('menu');
   $('wNew').onclick = () => { api.newProject(); goHome(); play(); };
+  $('wParco').onclick = () => { api.newProject(park(), 'Parco giochi'); opt.guided = true; save(); w.pos.set(-150, -575, FLOOR.z); w.vel.set(0, 0, 0); w.fly = false; unstick(); face([10, -250, 14]); play(); api.toast('La gru è pronta: P per accenderla, E per salire, W A S D per guidare e V per la calamita.'); };
   $('wLoad').onclick = api.openProjects;
   $('wSfide').onclick = openChallenges;
   $('wChalClose').onclick = () => setState('menu');
@@ -1256,6 +1360,7 @@ export function createWorld(api) {
       else if (S.blockDraft) { if (press && now - press.t > 160) api.dragBlock(cx(), cy()); }
       else if (S.tool !== 'select') { if (guide.target && guideAim()) api.clearGhost(); else api.updateGhost(cx(), cy()); }
     }
+    if (running()) tickMagnets();
     noise.tick(running() ? S.sim : null, running() ? S.doc.parts.filter((p) => p.toy) : [], opt.sound && w.state === 'play' && !S.paused, S.speed);
     if (running() && now - motorT > 60) { motorT = now; drawMotors(); }
     rope.visible = !!(S.drag?.point && running());

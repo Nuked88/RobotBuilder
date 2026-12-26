@@ -9,12 +9,12 @@ import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
 import { openStore, lastProjectId, setLastProjectId, saveFile } from './storage.js';
 import { servoParams } from './mjcf.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
-import { withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
+import { merge, withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, TOYS, WHEELS, wheelAt, wheelAxis, hubOf, isSpin, motorName,
+  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, wheelAt, wheelAxis, hubOf, isSpin, motorName,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -454,7 +454,7 @@ function hoverTarget(sx, sy, opts = {}) {
     return { t: 'floor', n: 'z', x: clamp(snapP(pt.x), FLOOR.x0, FLOOR.x1), z: clamp(snapP(pt.y), FLOOR.y0, FLOOR.y1), layer: 0, sgn: 1, d: 0 };
   }
   const part = doc.parts.find((p) => p.id === surf.id);
-  if (!part || part.toy === 'ball') return null; // nothing holds on a ball
+  if (!part || smooth(part)) return null; // nothing holds on a ball
   if (isBlock(part)) {
     // the cell face you point at: a hole along the axis of that face
     const a = [Math.abs(nr.x), Math.abs(nr.y), Math.abs(nr.z)];
@@ -571,15 +571,20 @@ function blockCellAt(sx, sy) {
   p[2] = Math.max(P, p[2]);
   return { c: p, normal, onto: s.id ?? null };
 }
-function ghostBlock(box) {
+function ghostBlock(box, shape = null) {
   const bad = blocked({ type: 'block', ...box });
+  if (shape) { // not a box: its own outline
+    const m = new THREE.Mesh(shape, bad ? ghostBadMat : ghostBeamMat), e = new THREE.LineSegments(shape.userData.edges, unitEdges.material);
+    m.position.set(...box.c); e.position.copy(m.position); ghost.add(m, e);
+    return !bad;
+  }
   const m = new THREE.Mesh(unitBox, bad ? ghostBadMat : ghostBeamMat);
   m.scale.set(box.s[0] * P, box.s[1] * P, box.s[2] * P);
   m.position.set(box.c[0] + (box.s[0] - 1) * P / 2, box.c[1] + (box.s[1] - 1) * P / 2, box.c[2] + (box.s[2] - 1) * P / 2);
   const e = unitEdges.clone();
   e.scale.copy(m.scale); e.position.copy(m.position);
   ghost.add(m, e);
-  if (box.s.some((v) => v > 1)) ghostLabels.push({ text: `${box.s[0]}×${box.s[1]}×${box.s[2]}`, pos: [m.position.x, m.position.y, m.position.z + box.s[2] * P / 2 + 3], cls: 'ghost' });
+  if (!S.toy && box.s.some((v) => v > 1)) ghostLabels.push({ text: `${box.s[0]}×${box.s[1]}×${box.s[2]}`, pos: [m.position.x, m.position.y, m.position.z + box.s[2] * P / 2 + 3], cls: 'ghost' });
   return !bad;
 }
 
@@ -643,7 +648,7 @@ function updateGhost(sx, sy) {
     }
     const c = blockCellAt(sx, sy);
     S.hoverCell = c;
-    if (c) ghostBlock(S.toy ? toyBox(c) : cellBox(c.c, c.c));
+    if (c && S.toy) { const p = pieceAt(c); ghostBlock(p, p.ramp && view.rampGeometry(p)); } else if (c) ghostBlock(cellBox(c.c, c.c));
   } else if (tool === 'beam') {
     if (!S.draw) {
       const h = hoverTarget(sx, sy, { sides: !!S.world });
@@ -927,19 +932,23 @@ function clickServo() {
   toast(isSpin(s) ? `Motore ${s.model} montato. Ora metti una ruota sul suo albero.` : `${s.model} montato. Appoggia una trave o un blocco sul suo albero.`);
 }
 
-// A crate or a ball where you point: centred on the cell, resting on the face.
-function toyBox({ c, normal }) {
-  const n = TOYS[S.toy].n, a = c.map((v, k) => (normal[k] ? (normal[k] > 0 ? v : v - (n - 1) * P) : v - Math.floor((n - 1) / 2) * P));
+// The special piece in your hand (S.toy) where you point: centred on the cell, resting on the face.
+// A magnet lies flat on it, a ramp starts there and climbs away from you.
+function pieceAt({ c, normal }) {
+  const e = view.camera.matrixWorld.elements, away = Math.abs(e[8]) > Math.abs(e[9]) ? 0 : 1, up = -Math.sign(e[8 + away]) || 1;
+  const s = S.toy === 'magnet' ? normal.map((v) => (v ? 1 : 3)) : S.toy === 'ramp' ? [13, 13, 3] : toySize(S.toy);
+  if (S.toy === 'ramp') s[away] = 14;
+  const a = c.map((v, k) => (normal[k] ? (normal[k] > 0 ? v : v - (s[k] - 1) * P) : S.toy === 'ramp' && k === away ? (up > 0 ? v : v - (s[k] - 1) * P) : v - Math.floor((s[k] - 1) / 2) * P));
   a[2] = Math.max(P, a[2]);
-  return { c: a, s: [n, n, n] };
+  return S.toy === 'magnet' ? magnetPart(a, s) : S.toy === 'ramp' ? rampPart(a, s, [0, 1, 2].map((k) => (k === away ? up : 0))) : toyPart(S.toy, a);
 }
 function placeToy(sx, sy) {
-  const h = blockCellAt(sx, sy), t = TOYS[S.toy];
+  const h = blockCellAt(sx, sy);
   if (!h) return false;
-  const box = toyBox(h);
-  if (blocked({ type: 'block', ...box })) { toast('Lì c\'è già un altro pezzo.'); return false; }
+  const p = pieceAt(h);
+  if (blocked(p)) { toast('Lì c\'è già un altro pezzo.'); return false; }
   pushUndo();
-  S.doc.parts.push({ id: S.doc.nextId++, type: 'block', toy: S.toy, c: box.c, s: box.s, color: t.color, mass: t.mass, glue: false });
+  S.doc.parts.push({ id: S.doc.nextId++, ...p });
   commit();
   return true;
 }
@@ -1931,8 +1940,8 @@ function renderModel() {
 }
 function exportStl() {
   const ids = new Set(selIds());
-  let parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy && !p.wheel && ids.has(p.id));
-  if (!parts.length) parts = S.doc.parts.filter((p) => !isServo(p) && !p.toy && !p.wheel);
+  let parts = S.doc.parts.filter((p) => !isServo(p) && !onePiece(p) && ids.has(p.id));
+  if (!parts.length) parts = S.doc.parts.filter((p) => !isServo(p) && !onePiece(p));
   if (!parts.length) { toast('Non ci sono travi o blocchi da esportare.'); return; }
   const g = new THREE.Group();
   for (const p of parts) {
@@ -2128,20 +2137,7 @@ function insertPrefab(pf) {
     dx = ok(right) ? right : ok(left) ? left : 0;
   }
   pushUndo();
-  const map = new Map(), made = [], xf = xfShift([dx, 0, 0]);
-  for (const k of ['parts', 'pins', 'pulleys', 'winches']) for (const o of sub[k]) {
-    const id = S.doc.nextId++;
-    map.set(o.id, id); o.id = id;
-    shiftItem(o, [dx, 0, 0]);
-    S.doc[k].push(o);
-    if (k !== 'pins') made.push(id);
-  }
-  for (const st of sub.strings) {
-    st.id = S.doc.nextId++;
-    delete st.fmaxRef;
-    st.anchors = st.anchors.map((a) => { const b = xf.anchor({ ...a }); if (b.part !== undefined) b.part = map.get(b.part); if (b.id !== undefined) b.id = map.get(b.id); return b; });
-    S.doc.strings.push(st);
-  }
+  const made = merge(S.doc, sub, [dx, 0, 0]).filter((o) => o.lo === undefined).map((o) => o.id);
   commit();
   setTool('select');
   selectMany(made);
@@ -2307,7 +2303,7 @@ $('tourAuto').onclick = () => { const q = S.tour; TOUR[q.i].auto(); };
 
 // ------------------------------------------------------------------ pose sequence
 // Save the slider positions as poses; with two or more the robot plays them in a loop.
-const clonePose = (c) => ({ winch: { ...c.winch }, servo: { ...c.servo } });
+const clonePose = (c) => ({ winch: { ...c.winch }, servo: { ...c.servo }, magnet: { ...c.magnet } });
 function hasMotors() { return servoList().length > 0 || S.doc.winches.some((w) => winchStrings(w).length); }
 function renderSeq() {
   const sec = $('seqSec'), el = $('seq');
@@ -2374,6 +2370,7 @@ function stepSeq(dt) {
   const a = poses[q.i % poses.length], b = poses[(q.i + 1) % poses.length];
   const u = Math.min(1, q.t / MOVE), e = u * u * (3 - 2 * u);
   for (const k of ['winch', 'servo']) for (const id of new Set([...Object.keys(a[k]), ...Object.keys(b[k])])) S.controls[k][id] = (a[k][id] ?? 0) + ((b[k][id] ?? 0) - (a[k][id] ?? 0)) * e;
+  if (u >= 1) S.controls.magnet = { ...b.magnet }; // switched once the movement is over
   S.sim.setControls(S.controls);
   if (q.t > MOVE + HOLD) { q.i = (q.i + 1) % poses.length; q.t = 0; renderSeq(); }
 }
@@ -2493,11 +2490,17 @@ function motorList() {
     const spin = isSpin(o);
     out.push({ kind: 'servo', spin, id: o.id, obj: o, name: o.name || (spin ? `Motore ${++turns}` : `Servo ${++n}`), lo, hi, get, set: put(c, o.id), text: () => `${fmt(get() || 0, 0)}${spin ? '%' : '°'}` });
   }
+  // a magnet has one key: on, off
+  const own = new Set(S.doc.parts.filter((p) => p.magnet && p.keys).map((p) => p.keys[0])), spare = ['KeyV', 'KeyB', 'KeyN', 'KeyZ'].filter((k) => !own.has(k) && !out.some((m) => m.obj.keys?.includes(k)));
+  const magnets = S.doc.parts.filter((p) => p.magnet).map((o, i, l) => {
+    const c = (S.controls.magnet ||= {}), get = () => (c[o.id] ? 1 : 0), held = () => S.sim?.holding(o.id).length || 0;
+    return { kind: 'magnet', id: o.id, obj: o, name: o.name || `Calamita${l.length > 1 ? ' ' + (i + 1) : ''}`, lo: 0, hi: 1, get, set: put(c, o.id), keys: o.keys || spare.splice(0, 1), text: () => (!get() ? 'spenta' : held() ? `tiene ${held()}` : 'accesa') };
+  });
   // two keys each: the ones chosen in the settings, else the first free pair, one above the other
-  const taken = new Set(out.flatMap((m) => m.obj.keys || [])), free = KEY_PAIRS.filter((p) => !p.some((k) => taken.has(k)));
+  const taken = new Set([...out.flatMap((m) => m.obj.keys || []), ...magnets.flatMap((m) => m.keys)]), free = KEY_PAIRS.filter((p) => !p.some((k) => taken.has(k)));
   // motors that go to an angle choose first: wheels are driven from on board
   for (const m of [...out.filter((q) => !q.spin), ...out.filter((q) => q.spin)]) { m.keys = m.obj.keys || free.shift() || []; m.snap = !!m.obj.snap; }
-  return out;
+  return [...out, ...magnets];
 }
 const KEY_PAIRS = ['RF', 'TG', 'YH', 'UJ', 'IK', 'OL'].map((p) => [...p].map((k) => 'Key' + k));
 const KEYS_BUSY = 'WASDQEPXC'; // moving, choosing, stopping, slowing down, going back
@@ -2505,8 +2508,8 @@ const KEYS_BUSY = 'WASDQEPXC'; // moving, choosing, stopping, slowing down, goin
 function keysProp(add, o, editable) {
   const m = motorList().find((q) => q.id === o.id);
   if (!m) return;
-  const row = add('<div class="prop"><span>Tasti nella prova</span><span class="keys"></span></div>').querySelector('.keys');
-  ['Avanti', 'Indietro'].forEach((what, i) => {
+  const one = m.kind === 'magnet', row = add(`<div class="prop"><span>${one ? 'Tasto' : 'Tasti'} nella prova</span><span class="keys"></span></div>`).querySelector('.keys');
+  (one ? ['Accendi e spegni'] : ['Avanti', 'Indietro']).forEach((what, i) => {
     const b = document.createElement('button'), name = () => (m.keys[i] || '').replace('Key', '') || 'nessuno';
     b.textContent = name(); b.title = `${what}: clicca e premi il tasto che vuoi`; b.setAttribute('aria-label', `${what}: ${name()}`); b.disabled = !editable;
     b.onclick = () => {
@@ -2520,13 +2523,14 @@ function keysProp(add, o, editable) {
         if (e.code === 'Escape') return;
         pushUndo();
         const keys = [...m.keys]; keys[i] = e.code; if (keys[1 - i] === e.code) keys[1 - i] = m.keys[i];
-        o.keys = [keys[0] || null, keys[1] || null];
+        o.keys = one ? [e.code] : [keys[0] || null, keys[1] || null];
         commit();
       };
       window.addEventListener('keydown', grab, true); window.addEventListener('pointerdown', away, true);
     };
     row.appendChild(b);
   });
+  if (one) return;
   if (m.spin) { add('<p class="empty">Gira finché tieni premuto. Se sali a bordo lo guidi con W A S D, senza pensare ai tasti.</p>'); return; }
   const sn = add(`<label class="prop"><span>Scatta e torna indietro</span><input type="checkbox" ${o.snap ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
   sn.querySelector('input').onchange = (e) => { pushUndo(); if (e.target.checked) o.snap = true; else delete o.snap; commit(); };
@@ -2545,7 +2549,8 @@ function renderControls() {
     items.push({ kind: 'winch', w, list, max: winchMax(w, list) });
   }
   for (const o of servoList()) items.push({ kind: 'servo', o });
-  if (!items.length) {
+  const magnets = motorList().filter((m) => m.kind === 'magnet');
+  if (!items.length && !magnets.length) {
     el.innerHTML = '<p class="empty">Qui compaiono gli slider dei motori. Monta un <b>servo</b> e appoggia una trave sul suo albero, oppure monta un <b>verricello</b> e fai partire un filo da lì.</p>';
     return;
   }
@@ -2585,6 +2590,13 @@ function renderControls() {
       box.dataset.tmax = sv.tmax;
     }
     el.appendChild(box);
+  }
+  for (const m of magnets) {
+    const l = document.createElement('label'), c = document.createElement('input');
+    l.className = 'prop'; c.type = 'checkbox'; c.checked = !!m.get();
+    l.innerHTML = '<span></span>'; l.firstChild.textContent = `${m.name} accesa`; l.append(c);
+    c.onchange = () => { const on = c.checked; liveStart(); m.set(on ? 1 : 0); };
+    el.appendChild(l);
   }
   if (S.mode !== 'run') {
     const p = document.createElement('p');
@@ -2734,15 +2746,17 @@ function renderInspector() {
     return;
   }
   if (f.coll === 'parts' && isBlock(o)) {
-    $('inspTitle').textContent = o.toy || o.wheel ? partLabel(o) : 'Blocco';
+    $('inspTitle').textContent = onePiece(o) ? partLabel(o) : 'Blocco';
     info('Misura', `${o.s.map((n) => n * P).join(' × ')} mm`);
     const dims = ['Larghezza', 'Profondità', 'Altezza'];
     if (o.wheel) segProp(Object.entries(WHEELS).map(([k, t]) => [k, t]), String(Math.max(...o.s)), (v) => { const old = [o.c, o.s], n = 'xyz'[wheelAxis(o)], hub = hubOf(o), f = toFam(n, { x: hub[0], y: hub[1], z: hub[2] }), w = wheelAt(n, f.x, f.z, Math.round(f.layer), +v); o.c = w.c; o.s = w.s; if (S.doc.parts.some((p) => p !== o && !isBeam(p) && boxesOverlap(solidBox(o), solidBox(p))) || !liftOnWheels(o)) { [o.c, o.s] = old; toast('Una ruota così grande qui non ci sta.'); } });
-    else if (!o.toy) dims.forEach((lbl, k) => numProp(lbl, o.s[k], 1, 40, 1, (v) => { const old = o.s[k]; o.s[k] = v; if (blocked(o, o.id)) { o.s[k] = old; toast('Non c\'è spazio per allungarlo.'); } }, 'fori'));
+    else if (!o.toy && !o.magnet) dims.forEach((lbl, k) => numProp(lbl, o.s[k], 1, 40, 1, (v) => { const old = o.s[k]; o.s[k] = v; if (blocked(o, o.id)) { o.s[k] = old; toast('Non c\'è spazio per allungarlo.'); } }, 'fori'));
     const rbk = add(`<button ${editable ? '' : 'disabled'}>Ruota di 90° (R)</button>`);
     rbk.onclick = () => rotateSelected(90);
     swatches(BLOCK_COLORS);
     if (o.wheel) { add('<p class="empty">Sull\'albero di un motore gira con lui. Su un foro qualsiasi gira libera, tenuta da un perno liscio.</p>'); groupActions(); delBtn(); return; }
+    if (o.magnet) { add('<p class="empty">Accesa, attira e tiene le cose sciolte: casse, palle, birilli. Spenta, le lascia. Si attacca ai pezzi come un blocco.</p>'); keysProp(add, o, editable); gluedTo(); groupActions(); delBtn(); return; }
+    if (o.ramp) { add('<p class="empty">Poggiata a terra resta ferma e le macchine ci salgono. Più è lunga e bassa, più è facile. Girala con R.</p>'); gluedTo(); groupActions(); delBtn(); return; }
     numProp('Peso di prova', o.mass ?? 0, 0, 5000, 10, (v) => { if (v > 0) o.mass = v; else delete o.mass; }, 'g');
     add('<p class="empty">0 = il peso vero della plastica. Scrivi i grammi per simulare un carico, per esempio l\'oggetto che il braccio deve alzare.</p>');
     const gl = add(`<label class="prop"><span>Si incolla a ciò che tocca</span><input type="checkbox" ${o.glue !== false ? 'checked' : ''} ${editable ? '' : 'disabled'}></label>`);
@@ -3025,10 +3039,10 @@ applyTheme();
 const EXAMPLES = [[fingerDemo, 'Dito con elastici'], [fingerBeltDemo, 'Dito a cinghia'], [armDemo, 'Braccio con due servo']];
 const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin, pushUndo, commit, toast, liftOnWheels });
 const world = createWorld({
-  carry, moveSet, clearGhost,
+  carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, placeRim, dragBlock, placeBlock, updateNodes,
-  finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, insertPrefab, PREFABS,
-  newProject: () => newProject(), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
+  finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
+  newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
 $('btnWorld').onclick = () => { $('welcome').hidden = true; if (S.tour) tourEnd(); world.enter(); };

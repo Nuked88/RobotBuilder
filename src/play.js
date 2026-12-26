@@ -4,6 +4,7 @@ import { THREE } from './scene.js';
 import { FLOOR } from './model.js';
 import { groundAt } from './terrain.js';
 import { challengeById, attempt, starCount } from './challenges.js';
+import { createGhost } from './ghost.js';
 
 const LS = 'robotbuilder.challenges';
 export const ICE = 0x4ad2ff;
@@ -95,49 +96,56 @@ const secs = (t) => `${t.toFixed(1).replace('.', ',')} s`, cm = (v) => `${String
 export const starsOf = (c, v) => '★★★☆☆'.slice(3 - starCount(c, v), 6 - starCount(c, v));
 export const result = (c, v) => (c.score ? cm(v) : secs(v));
 
-export function createGame({ S, view, panel, onWin, onGate = () => {} }) {
+export function createGame({ S, view, panel, moveSet, onWin, onGate = () => {} }) {
   const best = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { return {}; } })();
-  const root = new THREE.Group();
+  const root = new THREE.Group(), zone = new THREE.Group(), ghost = createGhost({ S, view, moveSet });
+  root.add(zone, ghost.root);
   let shown = null, run = null, html = '', last = null;
   const ready = (c) => c.parts().every((p) => !p.role || S.doc.parts.some((q) => q.role === p.role));
   const game = {
     root, best,
     get now() { const c = challengeById(S.doc.settings?.challenge); return c && ready(c) ? c : null; },
     get running() { return !!run; },
-    start() { const c = game.now; run = c ? { c, a: attempt(c, S.doc), won: null } : null; last = null; },
-    stop() { if (run?.won) last = { id: run.c.id, ...run.won }; run = null; },
+    start() { const c = game.now; run = c ? { c, a: attempt(c, S.doc), won: null } : null; last = null; if (c) ghost.begin(c); },
+    stop() { if (run?.won) last = { id: run.c.id, ...run.won }; run = null; ghost.clear(); },
     forget() { last = null; game.hint = ''; },
     hint: '', // how to drive the machine that was shown, if one was
     redraw() { html = ''; },
     // Draws the goal and keeps the score. True while a challenge is open.
     tick(now) {
       const c = game.now;
-      if (shown !== (c && c.id)) { shown = c && c.id; root.clear(); if (c) root.add(drawZone(c, view)); html = ''; }
+      if (shown !== (c && c.id)) { shown = c && c.id; zone.clear(); if (c) zone.add(drawZone(c, view)); html = ''; }
       if (!c) { run = null; return false; }
       let done = false, body, gate = 0;
       const rec = best[c.id];
       if (run && S.sim) {
         const r = run.a.tick(S.sim.time, (id) => S.sim.bodyPose(id));
         done = r.done; gate = r.gate ?? 0;
-        if (gate !== run.gate) { if (run.gate !== undefined && !r.won) onGate(); run.gate = gate; }
+        const clock = run.a.clock(S.sim.time);
+        ghost.tick(r.won && run.end ? S.sim.time - run.end + run.a.won : clock, clock > 0);
+        if (gate !== run.gate) {
+          if (run.gate !== undefined) { const d = ghost.mark(clock); if (d !== null) run.split = { d, until: S.sim.time + 2.5 }; if (!r.won) onGate(); }
+          run.gate = gate;
+        }
         if (r.won) {
           const v = c.score ? r.score : run.won?.v ?? run.a.won, better = rec === undefined || (c.score ? v > rec : v < rec);
           run.won = { v, record: better || !!run.won?.record };
           if (better) { best[c.id] = v; try { localStorage.setItem(LS, JSON.stringify(best)); } catch { /* storage blocked */ } }
-          if (r.first) onWin(c);
+          if (r.first) { run.end = S.sim.time; if (better) ghost.keep(); onWin(c); }
           body = wonText(c, run.won) + '<small>Invio per rifarla subito, P per cambiare la macchina. Le altre sfide sono nel menu (Esc).</small>';
         } else {
           const wait = done && c.hold ? `Tienila lì ancora ${secs(Math.max(0, c.hold - r.held))}` : r.text;
-          body = `<b>${c.name}<em>${secs(run.a.clock(S.sim.time))}</em></b><span>${wait}</span><i class="wprog"><u style="width:${Math.round(r.p * 100)}%"></u></i>${game.hint ? `<small>${game.hint}</small>` : ''}`;
+          const ahead = run.split && S.sim.time < run.split.until ? `<span class="${run.split.d <= 0 ? 'won' : 'late'}">${run.split.d <= 0 ? 'In vantaggio di' : 'In ritardo di'} ${secs(Math.abs(run.split.d))} sul tuo record</span>` : '';
+          body = `<b>${c.name}<em>${secs(clock)}</em></b>${ahead}<span>${wait}</span><i class="wprog"><u style="width:${Math.round(r.p * 100)}%"></u></i>${game.hint ? `<small>${game.hint}</small>` : ''}`;
         }
       } else if (last?.id === c.id) body = wonText(c, last) + '<small>Cambia la macchina e premi P per fare meglio, oppure scegli un\'altra sfida dal menu (Esc).</small>';
-      else body = `<b>Sfida: ${c.name}</b><span>${c.goal}</span><small>${c.tip}</small><small>${rec === undefined ? 'P per provarla. H se vuoi vedere una macchina che ci riesce.' : `Il tuo record: ${result(c, rec)} ${starsOf(c, rec)}. ${nextStar(c, rec)}`}</small>`;
+      else body = `<b>Sfida: ${c.name}</b><span>${c.goal}</span><small>${c.tip}</small><small>${rec === undefined ? 'P per provarla. H se vuoi vedere una macchina che ci riesce.' : `Il tuo record: ${result(c, rec)} ${starsOf(c, rec)}. ${nextStar(c, rec)}${c.moving ? ' Il fantasma azzurro è il tuo giro migliore.' : ''}`}</small>`;
       if (body !== html) { html = body; panel.innerHTML = body; panel.dataset.i = ''; }
       panel.hidden = false;
-      const gates = root.children[0]?.userData.gates || [], at = run ? gate : 0;
+      const gates = zone.children[0]?.userData.gates || [], at = run ? gate : 0;
       gates.forEach((m, i) => { m.visible = i === at; });
       const pulse = 1 + (done ? 0.8 : 0.18) * Math.sin(now * (done ? 0.012 : 0.003));
-      for (const m of root.children[0]?.userData.soft || []) m.opacity = Math.min(1, m.userData.o * pulse * (done ? 2 : 1));
+      for (const m of zone.children[0]?.userData.soft || []) m.opacity = Math.min(1, m.userData.o * pulse * (done ? 2 : 1));
       return true;
     },
   };

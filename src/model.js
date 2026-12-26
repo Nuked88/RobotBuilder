@@ -207,8 +207,10 @@ export function holeIndexAt(part, x, z) {
 export function blockBox(b) {
   return { min: [b.c[0] - P / 2, b.c[1] - P / 2, b.c[2] - P / 2], max: [b.c[0] + (b.s[0] - 0.5) * P, b.c[1] + (b.s[1] - 0.5) * P, b.c[2] + (b.s[2] - 0.5) * P] };
 }
+// Round or slanted: no holes to hold anything.
+export const smooth = (p) => p.toy === 'ball' || p.toy === 'skittle' || !!p.ramp;
 function blockHas(b, w) {
-  if (b.toy === 'ball') return false;
+  if (smooth(b)) return false;
   if (b.wheel) return ['x', 'y', 'z'].every((q, k) => Math.abs(w[q] - b.c[k] - ((b.s[k] - 1) * P) / 2) < EPS); // only the hub
   const p = [w.x, w.y, w.z];
   for (let k = 0; k < 3; k++) {
@@ -490,7 +492,35 @@ export const TOYS = {
   heavy: { name: 'Cassa pesante', n: 3, mass: 120, color: '#7d8894' },
   box: { name: 'Cassetta', n: 2, mass: 4, color: '#d9a860' },
   ball: { name: 'Palla', n: 3, mass: 8, color: '#e8492e' },
+  skittle: { name: 'Birillo', n: 2, tall: 4, mass: 5, color: '#ffffff' },
 };
+export const toySize = (kind) => { const t = TOYS[kind]; return [t.n, t.n, t.tall || t.n]; };
+export const toyPart = (kind, c, more = {}) => ({ type: 'block', toy: kind, c, s: toySize(kind), color: TOYS[kind].color, mass: TOYS[kind].mass, glue: false, ...more });
+
+// An electromagnet: a plate that, switched on in a test, pulls loose things and holds them.
+export const magnetPart = (c, s = [3, 3, 1]) => ({ type: 'block', magnet: true, c, s, color: '#c8372d', mass: 15 });
+// A slope: half a box. It climbs towards `rise`, and `top` is the way its missing half was.
+export const rampPart = (c, s, rise = [0, 1, 0], color = '#aeb8c4') => ({ type: 'block', ramp: { rise, top: [0, 0, 1] }, c, s, color });
+// Its six corners from the middle of its first cell (mm): the four of the base, then the two of the edge up there.
+export function rampCorners(p) {
+  const { rise, top } = p.ramp, k = rise.findIndex(Boolean), t = top.findIndex(Boolean), w = 3 - k - t;
+  const lo = () => -P / 2 + 0.05, hi = (a) => (p.s[a] - 0.5) * P - 0.05;
+  const at = (r, h, side) => { const v = [0, 0, 0]; v[k] = (r ? rise[k] > 0 : rise[k] < 0) ? hi(k) : lo(k); v[t] = (h ? top[t] > 0 : top[t] < 0) ? hi(t) : lo(t); v[w] = side ? hi(w) : lo(w); return v; };
+  return [at(0, 0, 0), at(0, 0, 1), at(1, 0, 0), at(1, 0, 1), at(1, 1, 0), at(1, 1, 1)];
+}
+// The same slope as a flight of low steps, for whoever walks on it: boxes in world mm.
+export function rampSteps(p, n = 0) {
+  const { rise, top } = p.ramp, b = blockBox(p), k = rise.findIndex(Boolean), t = top.findIndex(Boolean), L = b.max[k] - b.min[k], H = b.max[t] - b.min[t];
+  n ||= Math.max(2, Math.ceil(Math.max(L, H) / 5));
+  return Array.from({ length: n }, (_, i) => {
+    const min = [...b.min], max = [...b.max], h = (H * (i + 0.5)) / n;
+    if (rise[k] > 0) { min[k] = b.min[k] + (L * i) / n; max[k] = min[k] + L / n; } else { max[k] = b.max[k] - (L * i) / n; min[k] = max[k] - L / n; }
+    if (top[t] > 0) max[t] = b.min[t] + h; else min[t] = b.max[t] - h;
+    return { min, max };
+  });
+}
+// Blocks that are one thing, not a pile of cells you can chip away at.
+export const onePiece = (p) => !!(p.toy || p.wheel || p.magnet || p.ramp);
 // Wheels that roll on the ground: a block with `wheel`, one cell thick across its axle, held by its hub.
 export const WHEELS = { 3: 'Ø 24', 5: 'Ø 40', 7: 'Ø 56' };
 export const wheelAxis = (w) => w.s.indexOf(1);
@@ -504,6 +534,8 @@ export function wheelAt(n, x, z, layer, size) {
 export function partLabel(part) {
   if (part.wheel) return `Ruota ${WHEELS[Math.max(...part.s)] || ''}`.trim();
   if (part.toy) return TOYS[part.toy]?.name || 'Oggetto';
+  if (part.magnet) return 'Calamita';
+  if (part.ramp) return 'Rampa';
   if (isBlock(part)) return `Blocco ${part.s.join('×')}`;
   if (isServo(part)) return motorName(part);
   return `Trave da ${part.holes} fori`;

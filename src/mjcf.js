@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  motorName, wheelAxis, qInv, qMul, qRot, vadd, vsub, vscale, arr,
+  motorName, wheelAxis, rampCorners, qInv, qMul, qRot, vadd, vsub, vscale, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 
@@ -43,7 +43,7 @@ export function servoParams(o) {
 export function buildMJCF(doc, opts = {}) {
   const L0 = opts.lengths || {};  // stringId -> rest length (m) from a previous compile
   const warnings = [];
-  const meta = { parts: {}, strings: {}, servos: {}, pins: {}, pulleys: {}, winches: {} };
+  const meta = { parts: {}, strings: {}, servos: {}, pins: {}, pulleys: {}, winches: {}, magnets: {} };
   const G = 'G';
   const partById = new Map(doc.parts.map((p) => [p.id, p]));
   const poses = new Map([[G, IDENT]]);
@@ -241,6 +241,8 @@ export function buildMJCF(doc, opts = {}) {
     if (isBlock(part)) {
       const h = part.s.map((n) => (n * P) / 2 - 0.05), c = part.s.map((n) => ((n - 1) * P) / 2);
       if (part.toy === 'ball') return `<geom name="geom${part.id}" type="sphere" size="${fm([h[0]])}" pos="${fm(c)}" mass="${f(part.mass / 1000)}" condim="6" friction="1 0.002 0.0003" contype="1" conaffinity="65535"/>`;
+      if (part.toy === 'skittle') return `<geom name="geom${part.id}" type="cylinder" size="0.0062 0.009" pos="0.004 0.004 0.00505" mass="${f(part.mass * 0.8 / 1000)}" contype="1" conaffinity="65535"/><geom type="cylinder" size="0.0042 0.007" pos="0.004 0.004 0.021" mass="${f(part.mass * 0.2 / 1000)}" contype="1" conaffinity="65535"/>`;
+      if (part.ramp) return `<geom name="geom${part.id}" type="mesh" mesh="ramp${part.id}" density="${DEFAULTS.blockDensity}" friction="1 0.005 0.0001" contype="1" conaffinity="65535"/>`;
       if (part.wheel) { const k = wheelAxis(part), r = Math.max(...h); return `<geom name="geom${part.id}" type="cylinder" size="${fm([r, 3.6])}" pos="${fm(c)}" zaxis="${[0, 1, 2].map((i) => +(i === k)).join(' ')}" density="900" condim="4" friction="1.1 0.003 0.0001" contype="1" conaffinity="65535"/>`; }
       return `<geom name="geom${part.id}" type="box" size="${fm(h)}" pos="${fm(c)}" ${part.mass > 0 ? `mass="${f(part.mass / 1000)}"` : `density="${DEFAULTS.blockDensity}"`} contype="1" conaffinity="65535"/>`;
     }
@@ -312,6 +314,19 @@ export function buildMJCF(doc, opts = {}) {
     if (e.joint.kind === 'servo') warnings.push({ level: 'warn', text: 'Un servo chiude un anello del meccanismo e non può muoverlo: spostalo su un altro perno.', ids: [e.joint.id] });
   }
 
+  // ---- magnets: one bond ready for every loose thing they could catch, off until they touch
+  for (const m of doc.parts) {
+    if (!m.magnet) continue;
+    meta.magnets[m.id] = [];
+    for (const t of doc.parts) {
+      if (!t.toy || find(t.id) === find(m.id) || find(t.id) === gc) continue;
+      const name = `mag${m.id}_${t.id}`;
+      eqXml.push(`<weld name="${name}" body1="${bodyName(m.id)}" body2="${bodyName(t.id)}" active="false" solref="0.006 1" solimp="0.95 0.99 0.001"/>`);
+      meta.magnets[m.id].push({ toy: t.id, name });
+    }
+  }
+
+  const ramps = doc.parts.filter((p) => p.ramp);
   const g = doc.settings?.gravity === false ? '0 0 0' : '0 0 -9.81';
   const xml = `<mujoco model="robotbuilder">
   <compiler angle="radian" autolimits="true"/>
@@ -322,7 +337,7 @@ export function buildMJCF(doc, opts = {}) {
     <tendon solreflimit="0.002 1" solimplimit="0.99 0.999 0.001"/>
     <equality solref="0.002 1" solimp="0.99 0.999 0.001"/>
   </default>
-  <worldbody>
+${ramps.length ? `  <asset>\n${ramps.map((p) => `    <mesh name="ramp${p.id}" vertex="${rampCorners(p).map((v) => fm(v)).join(' ')}"/>`).join('\n')}\n  </asset>\n` : ''}  <worldbody>
     <geom name="floor" type="plane" pos="0 0 ${f(mm(FLOOR.z))}" size="1 1 0.01" contype="1" conaffinity="65535"/>
 ${doc.parts.some((p) => p.toy || p.wheel) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
 ${extras.get(G).map((x) => '    ' + x).join('\n')}

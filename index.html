@@ -95,14 +95,14 @@
         <div class="wtip"><b id="wName"></b><div id="wTip"></div></div>
         <div class="wbar" id="wBar"></div>
       </div>
-      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi <b>P</b> prova <b>V</b> copia <b>Z</b> annulla <b>Esc</b> menu</div>
+      <div class="wkeys" aria-hidden="true"><b>E</b> pezzi e garage <b>P</b> prova <b>V</b> copia <b>Z</b> annulla <b>Esc</b> menu</div>
       <aside class="wedit" id="wEdit" hidden role="dialog" aria-label="Impostazioni del pezzo">
         <div class="wedhead"><span id="wEdHint">Impostazioni. Clicca un altro pezzo per passare al suo.</span><button id="wEditClose">Torna a costruire (F)</button></div>
         <div id="wEditBody"></div>
       </aside>
-      <div class="wover" id="wInv" hidden role="dialog" aria-label="Tutti i pezzi">
+      <div class="wover" id="wInv" hidden role="dialog" aria-label="Pezzi e garage">
         <div class="wpanel winv">
-          <div class="dhead"><h2>Tutti i pezzi</h2><button id="wInvClose">Torna a costruire (E)</button></div>
+          <div class="dhead"><h2>Pezzi e garage</h2><button id="wInvClose">Torna a costruire (E)</button></div>
           <p>Clic: lo prendi in mano. Un numero da 1 a 9 mentre ci sei sopra: va in quel posto della barra.</p>
           <div id="wItems"></div>
         </div>
@@ -129,6 +129,7 @@
             <button id="wPlay" class="go"></button>
             <button id="wCostruisci" class="big"><b>Costruisci con me</b><small id="wPlansN"></small></button>
             <button id="wSfide" class="big"><b>Sfide</b><small id="wSfideN"></small></button>
+            <button id="wParco" class="big wide"><b>Parco giochi</b><small>Una gru già pronta da guidare, rampe, birilli e casse da spostare</small></button>
             <button id="wLoad">I miei progetti</button>
             <button id="wNew">Prato vuoto</button>
           </div>
@@ -143,7 +144,8 @@
             <div><dt>Spazio</dt><dd>salta (due volte: vola)</dd></div>
             <div><dt>Shift</dt><dd>cammina piano, in volo scendi</dd></div>
             <div><dt>G</dt><dd>prendi il pezzo che guardi e spostalo</dd></div>
-            <div><dt>V</dt><dd>prendine una copia</dd></div>
+            <div><dt>V</dt><dd>prendine una copia (nella prova: la calamita)</dd></div>
+            <div><dt>K</dt><dd>metti nel garage la macchina che guardi</dd></div>
             <div><dt>F</dt><dd>impostazioni del pezzo che guardi</dd></div>
             <div><dt>R</dt><dd>gira in orizzontale</dd></div>
             <div><dt>T</dt><dd>ribalta in verticale</dd></div>

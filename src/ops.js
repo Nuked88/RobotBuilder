@@ -2,7 +2,7 @@
 // bill of materials, interference check. Pure functions on the document.
 import {
   P, isBeam, isBlock, isServo, fam, pinMembers, mountOf, shiftItem, docBounds, solidBox, boxesOverlap, holeWorld, partLabel,
-  PIN_LABEL, SERVO_MODELS, motorName, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
+  PIN_LABEL, SERVO_MODELS, emptyDoc, motorName, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
 } from './model.js';
 
 const COLLS = ['parts', 'pins', 'pulleys', 'winches', 'strings'];
@@ -65,6 +65,37 @@ export function cloneItems(doc, ids, xf) {
   return out;
 }
 
+// A machine on its own, taken out of the scene: what belongs to it, its pins, its strings, its glue.
+// It stands on the ground in the middle of an empty meadow, whatever it was doing where it was.
+export function extract(doc, ids) {
+  const set = withDependents(doc, ids), have = new Set(set.parts.map((p) => p.id)), b = docBounds(set);
+  const glue = (doc.glue || []).filter(([a, q]) => have.has(a) && (q === 'G' || have.has(q)));
+  const sub = JSON.parse(JSON.stringify({ ...set, glue }));
+  for (const p of sub.parts) { delete p.fixed; delete p.role; }
+  const out = { ...emptyDoc() }, snap = (v) => Math.round(v / P) * P;
+  merge(out, sub, [-snap((b.min[0] + b.max[0]) / 2), -snap((b.min[1] + b.max[1]) / 2), -snap(b.min[2] - FLOOR.z)]);
+  return out;
+}
+// Put a design into another one, moved by d. Returns its pieces as they are there.
+export function merge(doc, sub, d) {
+  const map = new Map(), xf = xfShift(d), out = [];
+  for (const k of COLLS.slice(0, 4)) for (const o of sub[k] || []) {
+    const c = JSON.parse(JSON.stringify(o));
+    c.id = doc.nextId++; map.set(o.id, c.id);
+    shiftItem(c, d);
+    doc[k].push(c); out.push(c);
+  }
+  for (const [a, b] of sub.glue || []) if (map.has(a) && (b === 'G' || map.has(b))) (doc.glue ||= []).push([map.get(a), b === 'G' ? b : map.get(b)]);
+  for (const s of sub.strings || []) {
+    const c = JSON.parse(JSON.stringify(s));
+    c.id = doc.nextId++;
+    delete c.fmaxRef;
+    c.anchors = c.anchors.map((a) => { const b = xf.anchor(a); if (b.part !== undefined) b.part = map.get(b.part); if (b.id !== undefined) b.id = map.get(b.id); return b; });
+    doc.strings.push(c);
+  }
+  return out;
+}
+
 // Slide the copy by d = [dx, dy, dz] mm.
 export function xfShift(d) {
   return {
@@ -83,7 +114,7 @@ export function xfMirrorX(m) {
   return {
     item: (o) => {
       if (o.range) o.range = [-o.range[1], -o.range[0]];
-      if (o.c) { o.c[0] = 2 * m - (o.c[0] + (o.s[0] - 1) * P); return; }
+      if (o.c) { o.c[0] = 2 * m - (o.c[0] + (o.s[0] - 1) * P); if (o.ramp) { o.ramp.rise[0] = -o.ramp.rise[0] || 0; o.ramp.top[0] = -o.ramp.top[0] || 0; } return; }
       if (fam(o) !== 'x') {
         o.x = 2 * m - o.x;
         if (o.angle !== undefined) o.angle = norm(180 - o.angle);
@@ -110,8 +141,8 @@ export function bom(doc, lengths = {}) {
   const rows = new Map();
   const add = (label, id, note) => { if (!rows.has(label)) rows.set(label, { label, count: 0, ids: [], note }); const r = rows.get(label); r.count++; r.ids.push(id); };
   for (const p of doc.parts) {
-    if (p.toy) continue;
-    if (p.wheel) add(partLabel(p), p.id);
+    if (p.toy || p.ramp) continue; // part of the scene, not of the machine
+    if (p.wheel || p.magnet) add(partLabel(p), p.id);
     else if (isBlock(p)) { const s = [...p.s].sort((a, b) => b - a); add(`Blocco ${s.join('×')}`, p.id, `${s.map((n) => n * P).join('×')} mm`); }
     else if (isServo(p)) add(motorName(p), p.id, SERVO_MODELS[p.model] ? `${String(SERVO_MODELS[p.model].kgcm).replace('.', ',')} kg·cm` : '');
     else add(partLabel(p), p.id, `${(p.holes - 1) * P + 7.2} mm`.replace('.', ','));
@@ -257,6 +288,7 @@ export function rotateItems(doc, items, k, deg, pivot) {
       const A = [p0.x, p0.y, p0.z], B = [p1.x, p1.y, p1.z];
       o.c = A.map((v, q) => Math.round(Math.min(v, B[q])));
       o.s = A.map((v, q) => Math.round(Math.abs(v - B[q]) / P) + 1);
+      if (o.ramp) o.ramp = { rise: rv(o.ramp.rise).map((v) => Math.round(v) || 0), top: rv(o.ramp.top).map((v) => Math.round(v) || 0) };
       continue;
     }
     const n = fam(o), f = famOf(rv(NVEC[n]));

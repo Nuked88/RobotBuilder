@@ -7,7 +7,7 @@ import {
   P, FLOOR, AXIS_INDEX, fam, isBeam, isBlock, isServo, toWorld, NVEC, SERVO_MODELS, servoSpec, holePos, holeWorld, holeIndexAt, holeAt, shiftItem,
   docBounds, solidBox, digs, cellBox, boxesOverlap, pinMembers, shaftMembers, glueLinks, contact, wheelWorld, rad, wheelAt,
 } from './model.js';
-import { carriedBy, cloneItems, rotateItems, withDependents, xfShift } from './ops.js';
+import { carriedBy, cloneItems, merge, rotateItems, withDependents, xfShift } from './ops.js';
 
 const r6 = (v) => Math.round(v * 1e6) / 1e6 || 0;
 const snapP = (v) => Math.round(v / P) * P;
@@ -35,14 +35,14 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
   const holds = (pin, a, b) => { const m = pinMembers(S.doc, pin); return m.some((q) => q.part === a) && m.some((q) => (b ? q.part === b : q.kind === 'board')); };
 
   // id: what you point at. whole: with everything attached to it. copy: a duplicate, the original stays.
-  function start(id, { whole = false, copy = false, point = null, undo = true } = {}) {
+  function start(id, { whole = false, copy = false, point = null, undo = true, all = null } = {}) {
     const f = COLLS.map((k) => S.doc[k].find((o) => o.id === id)).find(Boolean);
     if (!f || S.doc.pins.includes(f)) return false;
     if (f.fixed || (whole && S.doc.parts.includes(f) && moveSet(id, true).some((o) => o.fixed))) { toast(f.fixed ? 'Questo fa parte della sfida, resta dov\'è.' : 'La macchina è attaccata a un pezzo della sfida, che non si sposta: prendi i pezzi uno alla volta.'); return false; }
     if (undo) pushUndo();
     const doc = S.doc, isPart = doc.parts.includes(f);
     // a servo comes with what turns on its shaft
-    let items = whole && isPart ? moveSet(id, true) : moveItems(isServo(f) ? [id, ...carriedBy(doc, f)] : [id]);
+    let items = all || (whole && isPart) ? all || moveSet(id, true) : moveItems(isServo(f) ? [id, ...carriedBy(doc, f)] : [id]);
     let main = f;
     const inner = (pin) => pinMembers(doc, pin).filter((m) => m.kind === 'part' && items.includes(m.part)).length > 1;
     if (!whole) items = items.filter((o) => o.lo === undefined || inner(o));
@@ -61,6 +61,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     const kind = !doc.parts.includes(main) ? 'wheel' : whole && items.filter((o) => doc.parts.includes(o)).length > 1 ? 'group' : isBeam(main) ? 'beam' : isServo(main) ? 'servo' : main.wheel ? 'rim' : 'group';
     C = {
       main, items, ids, kind, copy, whole, own: false, bad: false, link: null, key: '', socket: null, onto: null, spun: null,
+      rolls: whole && items.some((o) => o.wheel), // it has to be free to drive away
       parts: items.filter((o) => doc.parts.includes(o)), wheels: items.filter((o) => doc.pulleys.includes(o) || doc.winches.includes(o)),
       held: copy ? [] : doc.pins.filter((p) => !set.has(p) && pinMembers(doc, p).some((m) => m.part && ids.has(m.part.id))),
       dist: point ? point.distanceTo(view.camera.position) : 90, freed: false,
@@ -88,6 +89,19 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     S.doc.parts.push(part);
     view.rebuild(S.doc);
     return start(part.id, { undo: false });
+  }
+
+  // A whole machine from the garage: you hold it by the middle of its underside. False if it is empty.
+  function hold(sub) {
+    if (!sub?.parts?.length) return false;
+    pushUndo();
+    const all = merge(S.doc, sub, [500 * P, 0, 0]); // far from everything, so it does not stick to anything yet
+    view.rebuild(S.doc);
+    start(all[0].id, { all, whole: true, undo: false });
+    const b = boundsNow();
+    if (C.kind === 'group') C.a0 = { x: snapP((b.min[0] + b.max[0]) / 2), y: snapP((b.min[1] + b.max[1]) / 2), z: snapP(b.min[2] + P / 2) };
+    C.dist = Math.max(90, Math.hypot(...b.max.map((v, k) => v - b.min[k])) * 1.1);
+    return true;
   }
 
   // Where the spot you hold it by is now.
@@ -350,7 +364,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     if (C.bad) { toast(C.kind === 'wheel' ? 'Va montata su un foro: guarda un foro libero.' : 'Qui non ci sta: c\'è già un altro pezzo.'); return false; }
     const { socket: h, kind, main, link } = C;
     const out = { ids: [...C.ids], link };
-    if (link?.how === 'touch') {
+    if (link?.how === 'touch' && !C.rolls) {
       if (link.to !== 'G') stick(link.a, link.to, h ? toWorld(h.n, h.x, h.z, h.layer) : { x: link.p[0], y: link.p[1], z: link.p[2] });
       else if (h?.t === 'floor' && kind === 'beam' && main.layer === 1) { if (!S.doc.pins.some((p) => holds(p, main, null))) { const q = holePos(main, C.gi); ensurePin('z', q.x, q.z, 0, 1, 'weld'); } }
       else if (!C.whole) stick(link.a, 'G');
@@ -372,5 +386,5 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     commit();
     return true;
   }
-  return { start, fresh, update, turn, spin, drop, cancel, stick };
+  return { start, fresh, hold, update, turn, spin, drop, cancel, stick };
 }

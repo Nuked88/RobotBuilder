@@ -1,7 +1,7 @@
 // Machines to build together, one piece at a time: a hologram shows what comes next and where.
 // {1+} in a text is the key that moves the first motor forward, {1-} back.
 // Each plan lists its pieces in building order; pins and glue join in as soon as both ends exist.
-import { wheelAt } from './model.js';
+import { wheelAt, magnetPart, toyPart } from './model.js';
 
 const block = (c, s, color) => ({ type: 'block', c, s, color });
 const beam = (o) => ({ type: 'beam', color: '#d8342c', ...o });
@@ -23,6 +23,19 @@ export function car(x = 0, y = 0) {
     say(block([x - 8, y - 32, 32], [3, 3, 1], '#f2b51c'), 'Per finire, il sedile.'),
   ];
 }
+
+// The same car with a crane: an arm on a servo, and at its tip a magnet that hangs just above a crate.
+const arm = (x, y) => [
+  say(block([x - 8, y + 8, 32], [3, 2, 1], '#2b2f36'), 'Una base per il braccio, davanti al sedile.'),
+  say(servo({ n: 'x', x: y + 16, z: 48, layer: x / 8 - 2, dir: -1 }), 'Il servo che alza e abbassa il braccio.'),
+  say(beam({ n: 'x', x: y + 16, z: 48, layer: x / 8 - 2, angle: 0, holes: 8 }), 'Il braccio, lungo quanto basta per superare le ruote.'),
+  say(block([x - 8, y + 72, 48], [3, 1, 1], '#f2b51c'), 'Una traversa in punta, così la calamita sta al centro.'),
+  say(magnetPart([x - 8, y + 64, 40]), 'E la calamita, appesa sotto.'),
+];
+export const crane = (x = 0, y = 0) => [...car(x, y), ...arm(x, y)];
+const CRANE_GLUE = [[10, 11], [12, 13]];
+// The same car with a wide bumper.
+const bumper = (x, y) => [say(block([x - 8, y + 40, 24], [3, 3, 1], '#2b2f36'), 'Un muso più lungo, che superi le ruote.'), say(block([x - 40, y + 64, 24], [11, 1, 1], '#f2b51c'), 'E un paraurti largo quanto la macchina.')];
 
 export const PLANS = [
   {
@@ -67,6 +80,18 @@ export const PLANS = [
     ],
     after: 'Con una pinza in punta diventa un braccio vero. La sfida "Sul tavolo" chiede proprio questo.',
   },
+  {
+    id: 'gru', name: 'Gru con la calamita', sub: 'La guidi, prendi una cassa, la porti dove vuoi', level: 'La più divertente',
+    parts: [...crane(), say(toyPart('crate', [-8, 216, 8]), 'E una cassa da andare a prendere.')], glue: CRANE_GLUE,
+    then: [
+      ['Premi P per metterla in moto', (c) => c.running],
+      ['Guarda la gru e premi E per salire', (c) => c.riding],
+      ['Avvicinati alla cassa e premi {m}: la calamita la attira', (c) => c.holding > 0],
+      ['Tieni premuto {5+} per alzarla', (c) => c.lift > 22],
+      ['Portala dove vuoi, poi {m} la lascia', (c) => c.dropped],
+    ],
+    after: 'Con K la metti nel garage: la ritrovi in ogni prato e in ogni sfida. In "Consegna" serve proprio lei.',
+  },
 ];
 
 // One machine that wins each challenge: what you see if you ask how it is done.
@@ -104,5 +129,8 @@ export const SOLUTIONS = {
     ],
     pins: [weld('z', 120, -504, 3)], how: 'Premi P, poi Shift e {1+} insieme.', drive: [[0.3, [90]]],
   },
+  birilli: { parts: [...car(0, -120), ...bumper(0, -120)], how: 'Premi P, sali con E e vai dritto sui birilli con Shift e W.', wheels: true },
+  consegna: { parts: crane(0, -200), glue: CRANE_GLUE, how: 'Premi P ed E. Con W vai fino alla cassa, {m} la prende, con S torni indietro fino al verde, {m} la lascia.', wheels: true },
+  cima: { parts: car(0, -120), how: 'Premi P, sali con E, poi W: prendi la rampa dritta e lascia andare quando sei in cima.', wheels: true },
   percorso: { parts: car(0, -448), how: 'Premi P, sali con E e guida con W A S D dentro le tre porte.', wheels: true },
 };

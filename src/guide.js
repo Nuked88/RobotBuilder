@@ -10,7 +10,7 @@ const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.6;
 const turnOf = (a) => (((a || 0) % 360) + 360) % 360;
 function same(a, b) {
   if (a.type !== b.type) return false;
-  if (a.c) return !!b.c && a.c.every((v, k) => near(v, b.c[k])) && a.s.every((v, k) => v === b.s[k]) && !!a.wheel === !!b.wheel && a.toy === b.toy;
+  if (a.c) return !!b.c && a.c.every((v, k) => near(v, b.c[k])) && a.s.every((v, k) => v === b.s[k]) && !!a.wheel === !!b.wheel && a.toy === b.toy && !!a.magnet === !!b.magnet && !!a.ramp === !!b.ramp;
   return fam(a) === fam(b) && near(a.x, b.x) && near(a.z, b.z) && near(a.layer, b.layer) && near(turnOf(a.angle), turnOf(b.angle)) && a.holes === b.holes && a.model === b.model && (a.dir || 1) === (b.dir || 1);
 }
 const planOf = (id) => {
@@ -20,7 +20,7 @@ const planOf = (id) => {
   return s ? { id, name: 'Una soluzione', ...s, then: [] } : null;
 };
 // What to hold in your hand to place a piece.
-export const itemFor = (p) => (p.toy ? 'toy:' + p.toy : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
+export const itemFor = (p) => (p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.ramp ? 'ramp' : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
 
 export function createGuide({ S, view, pushUndo, commit }) {
   const root = new THREE.Group(), cache = { key: '', doc: null };

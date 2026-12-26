@@ -1,6 +1,7 @@
 // MuJoCo (WebAssembly) wrapper: compile the document, step it, read results back.
 import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
+import { qMul, qRot } from './model.js';
 
 let mj = null;
 export async function initPhysics() {
@@ -49,6 +50,10 @@ export class Sim {
       const j = id('mjOBJ_JOINT', names[0]);
       this.pinJoint[pinId] = { qpos: this.model.jnt_qposadr[j], dof: this.model.jnt_dofadr[j] };
     }
+    this.magnets = Object.entries(this.meta.magnets).map(([mid, list]) => ({
+      id: mid, body: this.bodyId[mid], geom: id('mjOBJ_GEOM', `geom${mid}`), half: doc.parts.find((p) => String(p.id) === mid).s.map((n) => n * 0.004), on: false,
+      catches: list.map((c) => ({ toy: c.toy, eq: id('mjOBJ_EQUALITY', c.name), body: this.bodyId[c.toy], held: false, f: null })),
+    })).filter((m) => m.catches.length);
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
     this.time = 0;
     this.frozen = new Map(); // part id -> joints kept where they are
@@ -75,6 +80,12 @@ export class Sim {
       const turn = (c.winch?.[info.winch] ?? 0) / 1000;
       set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed, info.winch);
     }
+    for (const m of this.magnets) {
+      const on = !!c.magnet?.[m.id];
+      if (on === m.on) continue;
+      m.on = on;
+      if (!on) for (const q of m.catches) { q.held = false; q.f = null; this.data.eq_active[q.eq] = 0; }
+    }
     for (const [pid, a] of Object.entries(this.servoId)) {
       const w = this.meta.servos[pid].spin; // turning for ever: a speed in percent, reached in a tenth of a second
       if (w) set(a, (Math.max(-100, Math.min(100, c.servo?.[pid] ?? 0)) / 100) * w, w * 10);
@@ -82,13 +93,57 @@ export class Sim {
     }
   }
 
+  // A magnet that is on pulls every loose thing nearby towards its nearest face, harder the closer
+  // it is, and holds it as soon as they touch. Off, it lets go of everything.
+  pullMagnets() {
+    const M = this.model, D = this.data, R = 0.03;
+    for (const m of this.magnets) {
+      if (!m.on) continue;
+      const X = D.xmat, b = m.body, c = [0, 1, 2].map((k) => m.half[k] - 0.004); // middle of the plate in its own frame
+      const at = (v) => [0, 1, 2].map((r) => D.xpos[3 * b + r] + X[9 * b + 3 * r] * v[0] + X[9 * b + 3 * r + 1] * v[1] + X[9 * b + 3 * r + 2] * v[2]);
+      const mid = at(c);
+      for (const q of m.catches) {
+        q.f = null;
+        if (q.held) continue;
+        const o = [0, 1, 2].map((r) => D.xipos[3 * q.body + r] - mid[r]);
+        if (Math.hypot(...o) > 0.09) continue;
+        let d = R;
+        for (let g = M.body_geomadr[q.body], e = g + M.body_geomnum[q.body]; g < e; g++) d = Math.min(d, mj.mj_geomDistance(M, D, m.geom, g, R, null));
+        if (d >= R) continue;
+        if (d < 0.0006) { this.bond(m, q); continue; }
+        // towards the spot of the plate nearest to its middle
+        const l = [0, 1, 2].map((k) => X[9 * b + k] * o[0] + X[9 * b + 3 + k] * o[1] + X[9 * b + 6 + k] * o[2]);
+        const p = at(l.map((v, k) => c[k] + Math.max(-m.half[k], Math.min(m.half[k], v)))), u = p.map((v, r) => v - D.xipos[3 * q.body + r]), L = Math.hypot(...u) || 1;
+        const w = M.body_subtreemass[q.body] * (14 + 16 * (1 - d / R));
+        q.f = { p, F: u.map((v) => (v / L) * w) };
+      }
+    }
+  }
+  // They stay the way they are right now, one against the other.
+  bond(m, q) {
+    const D = this.data, P = D.xpos, Q = D.xquat, a = m.body, b = q.body;
+    const inv = [Q[4 * a], -Q[4 * a + 1], -Q[4 * a + 2], -Q[4 * a + 3]], qb = [0, 1, 2, 3].map((k) => Q[4 * b + k]);
+    const rel = qRot(inv, [0, 1, 2].map((k) => P[3 * b + k] - P[3 * a + k]));
+    this.model.eq_data.set([0, 0, 0, ...rel, ...qMul(inv, qb), 1], 11 * q.eq);
+    D.eq_active[q.eq] = 1; q.held = true; q.f = null;
+  }
+  // What a magnet is holding: ids of the pieces.
+  holding(id = null) { return this.magnets.filter((m) => id === null || m.id === String(id)).flatMap((m) => m.catches.filter((q) => q.held).map((q) => q.toy)); }
+
   step(seconds, drag) {
     const dt = this.model.opt.timestep;
     const n = Math.min(400, Math.max(1, Math.round(seconds / dt)));
     const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([, t]) => t >= 0);
     const ctrl = this.data.ctrl, qvel = this.data.qvel, dofs = Object.values(this.servoDof), reel = new Set(Object.values(this.actId));
     for (let i = 0; i < n; i++) {
+      const pull = this.magnets.some((m) => m.on);
+      if (pull || this.pulled) this.data.xfrc_applied.fill(0);
+      this.pulled = pull;
       if (drag) drag(this);
+      if (pull) {
+        if (i % 4 === 0) this.pullMagnets();
+        for (const m of this.magnets) for (const q of m.catches) if (q.f) { this.push(q.body, q.f.F); this.push(m.body, q.f.F.map((v) => -v), q.f.p); }
+      }
       for (const l of this.frozen.values()) for (const j of l) { this.data.qpos.set(j.q, j.qa); this.data.qvel.fill(0, j.da, j.da + j.nv); }
       for (const [a, t] of this.target) {
         const d = t.v - ctrl[a], lim = t.speed * dt, go = Math.max(-lim, Math.min(lim, d));
@@ -236,6 +291,12 @@ export class Sim {
     x[6 * b + 3] = r[1] * force[2] - r[2] * force[1];
     x[6 * b + 4] = r[2] * force[0] - r[0] * force[2];
     x[6 * b + 5] = r[0] * force[1] - r[1] * force[0];
+  }
+
+  // One more push (N) on a body, at a point or at its centre.
+  push(b, F, at = null) {
+    const x = this.data.xfrc_applied, xi = this.data.xipos, r = at ? [0, 1, 2].map((k) => at[k] - xi[3 * b + k]) : [0, 0, 0];
+    for (let k = 0; k < 3; k++) { x[6 * b + k] += F[k]; x[6 * b + 3 + k] += r[(k + 1) % 3] * F[(k + 2) % 3] - r[(k + 2) % 3] * F[(k + 1) % 3]; }
   }
 
   clearForces() { this.data.xfrc_applied.fill(0); }
