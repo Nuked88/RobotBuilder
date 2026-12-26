@@ -19,6 +19,9 @@ import { createNoise, createGame, result, starsOf, ICE } from './play.js';
 import { createGuide, itemFor } from './guide.js';
 import { createRide } from './driver.js';
 import { PLANS, SOLUTIONS } from './plans.js';
+import { mirror } from './look.js';
+import { softBox } from './shapes.js';
+import { createDust, GRASS } from './dust.js';
 
 const LS = 'robotbuilder.world.v1';
 const BODY = { r: 4.6, h: 27, eye: 24 }; // the player, in mm: about three holes tall
@@ -59,7 +62,7 @@ export function createWorld(api) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { return {}; } })();
   if (saved.bar?.join() === OLD_BAR.join()) saved.bar = null; // never touched: the new one has wheels
   const bar = DEFAULT_BAR.map((k, i) => (ITEMS.has(saved.bar?.[i]) ? saved.bar[i] : k));
-  const opt = { sens: saved.sens > 0 ? saved.sens : 1, sound: saved.sound !== false, quests: saved.quests >= 5 ? 99 : saved.quests ?? 0, guided: !!saved.guided };
+  const opt = { sens: saved.sens > 0 ? saved.sens : 1, sound: saved.sound !== false, look: ['alta', 'media', 'bassa'].includes(saved.look) ? saved.look : 'auto', quests: saved.quests >= 5 ? 99 : saved.quests ?? 0, guided: !!saved.guided };
   const save = () => { try { localStorage.setItem(LS, JSON.stringify({ bar, ...opt })); } catch { /* storage blocked */ } };
 
   const w = {
@@ -112,30 +115,8 @@ export function createWorld(api) {
     } catch { /* no audio here */ }
   }
 
-  // ---------------------------------------------------------------- crumbs when something breaks
-  const CR = 90, crumbs = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), new THREE.MeshLambertMaterial(), CR);
-  const bits = [];
-  crumbs.count = 0; crumbs.frustumCulled = false; crumbs.raycast = () => {};
-  crumbs.setColorAt(0, new THREE.Color(1, 1, 1));
-  function burst(p, color, n = 16) {
-    for (let i = 0; i < n; i++) {
-      if (bits.length >= CR) bits.shift();
-      const r = () => Math.random() - 0.5;
-      bits.push({ p: new THREE.Vector3(p.x + r() * 6, p.y + r() * 6, p.z + r() * 6), v: new THREE.Vector3(r() * 70, r() * 70, 25 + Math.random() * 55), life: 0.5 + Math.random() * 0.4, c: new THREE.Color(color) });
-    }
-  }
-  function tickCrumbs(dt) {
-    const m = new THREE.Matrix4();
-    for (let i = bits.length - 1; i >= 0; i--) {
-      const b = bits[i];
-      b.life -= dt; b.v.z -= 260 * dt; b.p.addScaledVector(b.v, dt);
-      if (b.life <= 0) bits.splice(i, 1);
-    }
-    bits.forEach((b, i) => { const s = Math.min(1, b.life * 3); crumbs.setMatrixAt(i, m.makeScale(s, s, s).setPosition(b.p)); crumbs.setColorAt(i, b.c); });
-    crumbs.count = bits.length;
-    crumbs.instanceMatrix.needsUpdate = true;
-    if (crumbs.instanceColor) crumbs.instanceColor.needsUpdate = true;
-  }
+  // ---------------------------------------------------------------- crumbs, dust and sparks
+  const dust = createDust({ S, view }), burst = dust.burst;
 
   // ---------------------------------------------------------------- challenges
   const game = createGame({ S, view, panel: $('wQuest'), moveSet: api.moveSet, onWin() {
@@ -178,15 +159,14 @@ export function createWorld(api) {
   // ---------------------------------------------------------------- models of the items: icons and hand
   function itemModel(it) {
     const g = new THREE.Group();
-    const std = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+    const std = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.36 });
     let size = 10;
     if (it.toy) {
       const p = it.toy === 'magnet' ? magnetPart([0, 0, 0]) : it.toy === 'ramp' ? rampPart([0, 0, 0], [8, 6, 4], [1, 0, 0]) : toyPart(it.toy, [0, 0, 0]), q = view.partMesh(p).g;
       q.position.set(...p.s.map((v) => (-(v - 1) * P) / 2)); g.add(q); size = Math.max(...p.s) * P * (it.toy === 'ramp' ? 1.35 : 1.25);
     } else if (it.rim) { g.add(view.rimMeshes(it.rim, 1, wheelAt('y', 0, 0, 0, it.rim).color).g); size = it.rim * P * 1.2; }
     else if (it.tool === 'block') {
-      const m = std(it.color); m.map = view.blockTexture();
-      g.add(new THREE.Mesh(view.blockGeometry([1, 1, 1]), m)); size = 9.5;
+      g.add(new THREE.Mesh(view.blockGeometry([1, 1, 1]), view.blockMaterial(it.color))); size = 9.5;
     } else if (it.tool === 'beam') {
       const m = new THREE.Mesh(view.beamGeometry(4), std(BEAM_COLORS[0])); m.position.x = -12; g.add(m); size = 23;
     } else if (it.tool === 'servo') {
@@ -201,9 +181,9 @@ export function createWorld(api) {
       if (!el) g.add(new THREE.Mesh(new THREE.CylinderGeometry(5.4, 5.4, 11, 20), std('#d9b98a')));
       size = 17;
     } else { // the hand: a two-finger gripper
-      const a = new THREE.Mesh(new THREE.BoxGeometry(9, 9, 12), std('#f2b51c'));
+      const a = new THREE.Mesh(softBox(9, 9, 12, 0.8), std('#f2b51c'));
       g.add(a);
-      for (const s of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6, 10), std('#2b2f36')); f.position.set(s * 4, 0, 10); g.add(f); }
+      for (const s of [-1, 1]) { const f = new THREE.Mesh(softBox(2.6, 6, 10, 0.6), std('#2b2f36')); f.position.set(s * 4, 0, 10); g.add(f); }
       size = 24;
     }
     g.userData.size = size;
@@ -221,14 +201,14 @@ export function createWorld(api) {
     });
     return b;
   }
-  const lights = () => { const h = new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.4), d = new THREE.DirectionalLight(0xffffff, 1.8); h.position.set(0, 0, 1); d.position.set(-2, -3, 4); return [h, d]; };
+  const lights = (day) => { const h = new THREE.HemisphereLight(day ? 0xb9d6ff : 0xffffff, day ? 0x8b9466 : 0x8890a0, day ? 1.5 : 2.4), d = new THREE.DirectionalLight(day ? 0xffe6bf : 0xffffff, day ? 2.6 : 1.8); h.position.set(0, 0, 1); d.position.set(-2, -3, 4); return [h, d]; };
   const icons = new Map();
   function makeIcons() {
     if (icons.size) return;
     const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     r.setSize(96, 96);
     const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-0.62, 0.62, 0.62, -0.62, -20, 20);
-    sc.add(...lights());
+    sc.add(...lights()); sc.environment = mirror(r); sc.environmentIntensity = 0.4;
     cam.up.set(0, 0, 1); cam.position.set(-0.75, -1, 0.72); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
     for (const it of ITEMS.values()) {
       const m = itemModel(it), g = new THREE.Group(), view2 = new THREE.Matrix4().extractRotation(cam.matrixWorldInverse);
@@ -244,7 +224,7 @@ export function createWorld(api) {
   }
   // the hand has a scene of its own, drawn last so it never sinks into a wall
   const hand = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 1, 0.1, 100), held: null, key: '', up: 1, sx: 0, sy: 0 };
-  hand.scene.add(...lights());
+  hand.scene.add(...lights(true));
   hand.camera.up.set(0, 0, 1); hand.camera.lookAt(0, 1, 0);
   function holdItem() {
     if (hand.held) hand.scene.remove(hand.held);
@@ -340,7 +320,7 @@ export function createWorld(api) {
         p.z = Math.min(p.z - d, top + 0.001);
         if (stuck(p, list)) p.z -= d;
         w.ground = true;
-        if (air && fall < -70) { w.dip = Math.min(5, -fall * 0.022); sound('land'); }
+        if (air && fall < -70) { w.dip = Math.min(5, -fall * 0.022); sound('land'); dust.puff({ x: p.x, y: p.y, z: p.z }, { n: Math.min(16, Math.round(-fall / 14)), out: 34, up: 12, spread: 7, color: GRASS }); }
         if (w.fly && sneak) w.fly = false;
       } else p.z -= d;
       w.vel.z = 0;
@@ -348,7 +328,7 @@ export function createWorld(api) {
     p.x = clamp(p.x, WORLD_EDGE.x0, WORLD_EDGE.x1); p.y = clamp(p.y, WORLD_EDGE.y0, WORLD_EDGE.y1); p.z = Math.min(p.z, 620);
     const run = Math.hypot(p.x - was.x, p.y - was.y);
     w.walked += run;
-    if (w.ground) { const b = w.bob; w.bob += run * 0.075; if (!sneak && Math.floor(b / Math.PI) !== Math.floor(w.bob / Math.PI)) sound('step'); }
+    if (w.ground) { const b = w.bob; w.bob += run * 0.075; if (!sneak && Math.floor(b / Math.PI) !== Math.floor(w.bob / Math.PI)) { sound('step'); if (w.sprint && p.z < floorZ(p) + 0.5) dust.puff({ x: p.x, y: p.y, z: p.z }, { n: 3, out: 14, up: 14, size: 1, color: GRASS }); } }
     else w.bob += (Math.round(w.bob / Math.PI) * Math.PI - w.bob) * (1 - Math.exp(-dt * 8));
     w.dip *= Math.exp(-dt * 11);
     // the eye glides over steps instead of jerking
@@ -476,7 +456,7 @@ export function createWorld(api) {
     api.select(null);
   }
   function popNew() {
-    for (const l of [S.doc.parts, S.doc.pins, S.doc.pulleys, S.doc.winches]) for (const o of l) if (o.id >= newFrom) view.pop(o.id);
+    for (const l of [S.doc.parts, S.doc.pins, S.doc.pulleys, S.doc.winches]) for (const o of l) if (o.id >= newFrom) { view.pop(o.id); if (l === S.doc.parts) dust.settle(docBounds({ parts: [o], pulleys: [], winches: [] }), o.color); }
     newFrom = S.doc.nextId;
   }
   const aimVec = () => new THREE.Vector3(Math.sin(w.yaw) * Math.cos(w.pitch), Math.cos(w.yaw) * Math.cos(w.pitch), Math.sin(w.pitch));
@@ -938,7 +918,7 @@ export function createWorld(api) {
   function tickMagnets() {
     if (!motors.some((m) => m.kind === 'magnet')) return;
     const n = S.sim.holding().length;
-    if (n > gripped) sound('stick');
+    if (n > gripped) { sound('stick'); for (const id of S.sim.holding()) { const g = view.objects.get(+id)?.group; if (g) dust.spark(g.position, 12, false); } }
     gripped = n;
   }
   function turnMotor(dir, amount, dt = 0) {
@@ -1368,6 +1348,9 @@ export function createWorld(api) {
   $('wCad').onclick = () => leave();
   $('wInvClose').onclick = play;
   document.querySelectorAll('#wMenu [data-ex]').forEach((b) => (b.onclick = () => { api.example(+b.dataset.ex); goHome(); play(); }));
+  view.setQuality(opt.look);
+  $('wLook').value = opt.look;
+  $('wLook').onchange = (e) => { opt.look = e.target.value; save(); view.setQuality(opt.look); };
   $('wSens').value = opt.sens;
   $('wSens').oninput = (e) => { opt.sens = +e.target.value; save(); };
 
@@ -1377,12 +1360,12 @@ export function createWorld(api) {
     api.cancelDrafts(); api.select(null);
     if (view.schema) api.toggleSchema();
     makeIcons();
-    env ||= buildScenery();
+    env ||= buildScenery(view.renderer);
     w.on = true; S.world = w;
     $('app').classList.add('inworld'); root.hidden = false;
-    view.setFirstPerson(true);
+    view.setFirstPerson(true); view.setLevel(view.pace?.level || 0);
     view.resize();
-    view.scene.add(env.root, outline, patch, rope, crumbs, cues.root, game.root, guide.root, ride.doll);
+    view.scene.add(env.root, outline, patch, rope, dust.root, cues.root, game.root, guide.root, ride.doll);
     $('wEditBody').appendChild($('inspSec'));
     view.hand = hand;
     try { localStorage.setItem('robotbuilder.mode', 'world'); } catch { /* ignore */ }
@@ -1397,9 +1380,9 @@ export function createWorld(api) {
     w.on = false; S.world = null;
     api.cancelDrafts(); api.setHover(null);
     env.root.removeFromParent(); outline.removeFromParent(); patch.removeFromParent(); rope.removeFromParent(); cues.root.removeFromParent(); game.root.removeFromParent(); guide.root.removeFromParent(); ride.doll.removeFromParent(); S.toy = null; S.rim = null; w.step = null; did.i = null; $('wArrow').hidden = true; noise.tick(null, [], false, 1);
-    document.querySelector('.tabpane[data-pane="props"]').appendChild($('inspSec')); crumbs.removeFromParent();
+    document.querySelector('.tabpane[data-pane="props"]').appendChild($('inspSec')); dust.root.removeFromParent();
     view.hand = null;
-    view.setFirstPerson(false);
+    view.setFirstPerson(false); view.setLevel(view.pace?.level || 0);
     root.hidden = true; $('app').classList.remove('inworld');
     view.resize();
     canvas.style.cursor = '';
@@ -1408,7 +1391,7 @@ export function createWorld(api) {
   }
 
   let wasRun = false, motorT = 0;
-  let lastTick = 0;
+  let lastTick = 0, mown = -1, mownT = 0;
   function tick(dt, now) {
     if (running() !== wasRun) { wasRun = running(); modeChanged(); }
     if (w.state === 'play') {
@@ -1421,9 +1404,10 @@ export function createWorld(api) {
     lastTick = now;
     if (ride.on) ride.camera(view.camera, w); else placeCamera();
     env.tick(now, view.camera.position);
+    if (mown !== view.edition && now - mownT > 120) { mown = view.edition; mownT = now; env.mow(S.doc.parts.map((p) => docBounds({ parts: [p], pulleys: [], winches: [] }))); }
     // the light follows you, on a coarse grid so shadows do not shimmer
     const gx = Math.round(w.pos.x / 40) * 40, gy = Math.round(w.pos.y / 40) * 40;
-    view.sun.position.set(gx - 150, gy - 260, 380); view.sun.target.position.set(gx, gy, 0); view.sun.target.updateMatrixWorld();
+    view.shine(gx, gy);
     if (w.state === 'play' && now - ghostT > 33) {
       ghostT = now;
       showAim();
@@ -1445,7 +1429,7 @@ export function createWorld(api) {
     const fov = 72 + (ride.on ? clamp(ride.info.speed / 260, 0, 1) * 12 : 0) + (w.sprint && Math.hypot(w.vel.x, w.vel.y) > 60 ? 7 : 0);
     if (Math.abs(view.persp.fov - fov) > 0.05) { view.persp.fov += (fov - view.persp.fov) * (1 - Math.exp(-dt * 9)); view.persp.updateProjectionMatrix(); }
     tickQuests(now);
-    tickCrumbs(dt);
+    dust.tick(dt, view.camera.position, now);
     swing = Math.max(0, swing - dt * 5);
     if (hand.held) {
       const a = Math.sin(swing * Math.PI), asp = view.persp.aspect;

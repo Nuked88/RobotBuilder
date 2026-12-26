@@ -1947,7 +1947,7 @@ function exportStl() {
   const g = new THREE.Group();
   for (const p of parts) {
     const m = new THREE.Group();
-    if (isBlock(p)) m.add(new THREE.Mesh(view.blockGeometry(p.s)));
+    if (isBlock(p)) m.add(new THREE.Mesh(view.blockGeometry(p.s).userData.hit));
     else m.add(new THREE.Mesh(view.beamGeometry(p.holes)), new THREE.Mesh(view.guideGeometry(p.holes)));
     view.placePart(m, p);
     g.add(m);

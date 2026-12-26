@@ -3,6 +3,7 @@ import { THREE } from './scene.js';
 import { isBlock, isSpin, isServo, docBounds, partPose, shaftMembers, qMul, qInv, qRot } from './model.js';
 import { steering, mix } from './ride.js';
 import { groundAt } from './terrain.js';
+import { softBox } from './shapes.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const near = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // an angle, the short way round
@@ -10,7 +11,7 @@ const quat = (g) => [g.quaternion.w, g.quaternion.x, g.quaternion.y, g.quaternio
 
 // A little blocky driver, sitting, looking along +y.
 function makeDriver() {
-  const g = new THREE.Group(), box = (s, at, color) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...s), new THREE.MeshStandardMaterial({ color, roughness: 0.75 })); m.position.set(...at); m.castShadow = true; m.raycast = () => {}; g.add(m); return m; };
+  const g = new THREE.Group(), box = (s, at, color) => { const m = new THREE.Mesh(softBox(...s, Math.min(0.5, Math.min(...s) * 0.2)), new THREE.MeshStandardMaterial({ color, roughness: 0.6 })); m.position.set(...at); m.castShadow = true; m.raycast = () => {}; g.add(m); return m; };
   box([7, 4.4, 8.5], [0, 0, 5.6], '#1f9d8b');
   box([3.1, 9, 3.1], [-1.9, 4.6, 1.7], '#39477a'); box([3.1, 9, 3.1], [1.9, 4.6, 1.7], '#39477a');
   box([2.4, 7, 2.4], [-4.7, 3, 7.6], '#e3ad7e'); box([2.4, 7, 2.4], [4.7, 3, 7.6], '#e3ad7e');

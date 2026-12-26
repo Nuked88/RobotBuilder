@@ -24,8 +24,8 @@ export const itemFor = (p) => (p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.
 
 export function createGuide({ S, view, pushUndo, commit }) {
   const root = new THREE.Group(), cache = { key: '', doc: null };
-  const now = new THREE.MeshBasicMaterial({ color: 0x2fb4ff, transparent: true, opacity: 0.6, depthWrite: false, depthTest: false });
-  const later = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.16, depthWrite: false });
+  const now = new THREE.MeshBasicMaterial({ color: 0x0f9dff, transparent: true, opacity: 0.62, depthWrite: false, depthTest: false });
+  const later = new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.2, depthWrite: false });
   const line = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false });
   // the marker every game puts over the next thing to do
   const marker = new THREE.Mesh(new THREE.ConeGeometry(4.2, 8, 4), new THREE.MeshBasicMaterial({ color: 0xffd24a, depthTest: false, transparent: true }));

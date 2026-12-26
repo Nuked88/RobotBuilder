@@ -67,7 +67,7 @@ Nel menu ci sono nove sfide: buttare giù una torre, fare gol, fare strike, alza
 
 Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera. L'elenco completo dei tasti è nel menu, in **Tutti i tasti**.
 
-Se il computer non regge la nitidezza piena, il gioco la abbassa da solo quel tanto che basta per restare fluido. Gli oggetti fermi non pesano sulla fisica finché qualcosa non li tocca.
+**Grafica.** Il sole scalda la scena e fa ombre morbide, le colline sfumano nel cielo, i pezzi hanno spigoli smussati e materiali diversi (plastica, metallo, gomma, legno). Dietro le colline c'è un lago. In **Altro**, nel menu, la voce **Grafica** ha quattro scelte: Automatica, Alta, Media e Leggera. Automatica parte da Alta e, se il computer fatica, scende da sola finché il gioco non è fluido. Gli oggetti fermi non pesano sulla fisica finché qualcosa non li tocca.
 
 ## Come si usa la vista progetto
 

@@ -337,6 +337,7 @@ section[hidden] + .whenempty { display: block; }
 .whelp h3 { color: #ffd24a; } .whelp dl { margin: 0; display: grid; gap: 6px; }
 .whelp div { display: flex; gap: 10px; align-items: center; min-height: 26px; } .whelp dt { flex: 0 0 96px; display: flex; gap: 4px; align-items: center; } .whelp dd { margin: 0; line-height: 1.25; }
 .whelp kbd { font: 600 12.5px var(--font-num); white-space: nowrap; color: #15181d; background: #eef1f5; border-bottom: 2px solid #a9b2be; border-radius: 4px; padding: 2px 6px 1px; }
+.wsens select { font: inherit; font-weight: 600; color: #fff; background: #3b424d; border: 2px solid #646d7a; padding: 6px 10px; width: 200px; }
 .wsens { display: flex; align-items: center; gap: 12px; justify-content: center; } .wsens input { width: 200px; accent-color: #ffd24a; }
 .wpanel { width: min(920px, 100%); background: #2b313a; border: 2px solid; border-color: #6d7784 #171b21 #171b21 #6d7784; padding: 16px 18px; }
 .wpanel h2 { margin: 0; font-size: 22px; color: #fff; text-transform: none; letter-spacing: 0; } .wpanel p { margin: 6px 0 4px; color: #c6cdd7; }

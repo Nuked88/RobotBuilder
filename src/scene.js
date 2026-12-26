@@ -11,6 +11,12 @@ import {
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+import { SUN, Finish, mirror, uni } from './look.js';
+import { softBox, moved, Solid, canvas, texture, relief } from './shapes.js';
+
+// [finishing passes, share of the screen's sharpness, size of the shadow map]
+const LEVELS = [[2, 1, 3072], [1, 0.9, 2048], [0, 0.85, 1536], [0, 0.65, 1024], [0, 0.5, 1024]];
+
 const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
 const setQuat = (o, q) => o.quaternion.set(q[1], q[2], q[3], q[0]); // [w, x, y, z] -> three
 
@@ -42,7 +48,8 @@ export class View {
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     this.frontView(false);
 
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa0a8, 1.9);
+    this.finish = new Finish(r);
+    const hemi = (this.sky = new THREE.HemisphereLight(0xffffff, 0x9aa0a8, 1.9));
     hemi.position.set(0, -1, 1.2);
     scene.add(hemi);
     const sun = (this.sun = new THREE.DirectionalLight(0xffffff, 1.6));
@@ -53,6 +60,8 @@ export class View {
     sun.shadow.bias = -0.0004;
     scene.add(sun);
 
+    this.scene.environment = this.mirror = mirror(r);
+    this.scene.environmentIntensity = 0.3;
     this.buildGround();
     this.world = new THREE.Group();
     scene.add(this.world);
@@ -67,25 +76,37 @@ export class View {
     new ResizeObserver(() => this.resize()).observe(container);
   }
 
-  // If the picture cannot keep up, draw it a little coarser: a smooth game beats a sharp one. When
-  // that does not help the slowness comes from somewhere else, and the sharp picture comes back.
-  adapt(ms, playing) {
+  // How rich the picture is: 0 is everything (contact shadows, glow, sunbeams), then step by step
+  // fewer passes and a coarser picture. Chosen by hand in the menu, or found by adapt().
+  setQuality(q) {
     const a = (this.pace ||= { auto: true, level: 0, wait: 40, n: 0, sum: 0, before: 0 });
-    if (!a.auto) return;
-    if (!playing || ms > 250) { a.n = a.sum = 0; a.wait = Math.max(a.wait, 20); return; }
-    if (a.wait > 0) { a.wait--; return; }
+    a.auto = q === 'auto'; a.before = a.n = a.sum = 0;
+    this.setLevel({ media: 1, bassa: 2 }[q] ?? 0);
+  }
+  // If the picture cannot keep up, draw a simpler one: a smooth game beats a pretty one. When that
+  // does not help the slowness comes from somewhere else, and the better picture comes back.
+  adapt(ms, playing) {
+    const a = this.pace;
+    if (!a?.auto) return;
+    // one long frame is a hiccup (a tab left, a piece being built), several in a row are the picture
+    a.long = playing && ms > 250 ? (a.long || 0) + 1 : 0;
+    if (!playing || (a.long && a.long < 5)) { a.n = a.sum = 0; a.wait = Math.max(a.wait, playing ? 5 : 20); return; }
+    if (a.wait > 0 && !a.long) { a.wait--; return; }
     a.n++; a.sum += ms;
-    if (a.n < 20 || a.sum < 1500) return;
+    if ((a.n < 20 && !a.long) || a.sum < 1500) return;
     const avg = a.sum / a.n;
     a.n = a.sum = 0;
-    if (a.before && avg > a.before * 0.9) { this.setSharpness(a.level - 1); a.auto = false; }
-    else if (avg > 24 && a.level < 3) { a.before = avg; this.setSharpness(a.level + 1); }
+    if (a.before && avg > a.before * 0.9) { this.setLevel(a.from); a.auto = false; }
+    else if (avg > 24 && a.level < LEVELS.length - 1) { a.before = avg; a.from = a.level; this.setLevel(a.level + (avg > 34 && !a.level ? 2 : 1)); } // far too slow: straight to the light one
     else a.before = 0;
   }
-  setSharpness(level) {
-    const a = this.pace, size = level > 1 ? 1024 : 2048, map = this.sun.shadow;
-    a.level = level; a.wait = 20;
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * [1, 0.8, 0.65, 0.5][level]);
+  setLevel(level) {
+    const [passes, sharp, size] = LEVELS[level], map = this.sun.shadow;
+    Object.assign(this.pace, { level, wait: 20 });
+    this.finish.level = passes; this.sharp = sharp;
+    this.shadeLand();
+    const type = passes || !this.fp ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    if (this.renderer.shadowMap.type !== type) { this.renderer.shadowMap.type = type; this.scene.traverse((m) => { for (const q of [m.material].flat()) if (q) q.needsUpdate = true; }); }
     if (map.mapSize.x !== size) { map.mapSize.set(size, size); map.map?.dispose(); map.map = null; }
     this.resize();
   }
@@ -99,11 +120,35 @@ export class View {
     this.controls.enabled = !on;
     Object.assign(this.persp, on ? { fov: 72, near: 0.6, far: 6000 } : { fov: 35, near: 1, far: 5000 });
     this.persp.updateProjectionMatrix();
-    this.scene.fog = on ? new THREE.Fog(0xc6def7, 760, 1800) : null;
+    this.scene.fog = on ? new THREE.Fog(0xc6def7, 900, 2600) : null;
+    this.daylight(on);
     this.groundMat.colorWrite = this.groundMat.depthWrite = !on;
     this.gridLines.visible = !on;
-    if (!on) { this.sun.position.set(-150, -260, 380); this.sun.target.position.set(0, 0, 0); this.sun.target.updateMatrixWorld(); }
+    (this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 })).visible = !on; // the project view has no shadows to show the edges
     this.setTheme(this.dark);
+  }
+
+  // In the world: a warm low sun, blue light from the sky, things that mirror it. In the project
+  // view: an even light that hides nothing.
+  daylight(on) {
+    const { sky, sun, renderer: r } = this, cam = sun.shadow.camera;
+    sky.color.set(on ? 0xb9d6ff : 0xffffff); sky.groundColor.set(on ? 0x8b9466 : 0x9aa0a8); sky.intensity = on ? 1.85 : 1.68;
+    sky.position.set(0, on ? 0 : -1, on ? 1 : 1.2);
+    sun.color.set(on ? 0xffe6bf : 0xffffff); sun.intensity = on ? 3.6 : 1.6;
+    Object.assign(cam, on ? { left: -340, right: 340, top: 340, bottom: -340, near: 10, far: 1600 } : { left: -260, right: 260, top: 300, bottom: -100, near: 10, far: 1200 });
+    cam.updateProjectionMatrix();
+    sun.shadow.normalBias = on ? 0.25 : 0;
+    this.scene.environment = this.mirror ||= mirror(r);
+    this.scene.environmentIntensity = on ? 0.55 : 0.22;
+    this.shadeLand();
+    if (!on) { sun.position.set(-150, -260, 380); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld(); r.toneMapping = THREE.NoToneMapping; }
+  }
+  // How the still shadow of the landscape is looked up: not at all in the project view.
+  shadeLand() { uni.uLandOn.value = !this.fp || uni.uLand.value.image.width < 2 ? 0 : this.finish.level ? 1 : 2; }
+  // The light follows the player.
+  shine(x, y) {
+    this.sun.position.copy(SUN).multiplyScalar(800).add(this.sun.target.position.set(x, y, 0));
+    this.sun.target.updateMatrixWorld();
   }
 
   setTheme(dark) {
@@ -202,6 +247,9 @@ export class View {
 
   resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;
+    // in the world the picture is kept several times over while it is finished: not on a huge scale
+    const ratio = Math.min(2, window.devicePixelRatio);
+    this.renderer.setPixelRatio(this.fp ? Math.min(ratio * (this.sharp ?? 1), Math.sqrt(3.8e6 / Math.max(1, w * h))) : ratio);
     this.renderer.setSize(w, h);
     this.labels.setSize(w, h);
     this.size = { w, h };
@@ -276,31 +324,35 @@ export class View {
     this.blockGeo ||= new Map();
     const key = s.join('x');
     if (this.blockGeo.has(key)) return this.blockGeo.get(key);
-    const g = new THREE.BoxGeometry(s[0] * P - 0.3, s[1] * P - 0.3, s[2] * P - 0.3);
-    g.translate(((s[0] - 1) * P) / 2, ((s[1] - 1) * P) / 2, ((s[2] - 1) * P) / 2);
-    // faces come as +x -x +y -y +z -z: repeat the one-cell picture once per cell
-    const uv = g.attributes.uv, reps = [[s[2], s[1]], [s[2], s[1]], [s[0], s[2]], [s[0], s[2]], [s[0], s[1]], [s[0], s[1]]];
-    for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) uv.setXY(f * 4 + v, uv.getX(f * 4 + v) * reps[f][0], uv.getY(f * 4 + v) * reps[f][1]);
-    g.userData.edges = new THREE.EdgesGeometry(g);
+    const g = moved(softBox(...s.map((v) => v * P - 0.1), 0.5, P), ...s.map((v) => ((v - 1) * P) / 2));
+    g.userData.edges = new THREE.EdgesGeometry(g.userData.hit);
     this.blockGeo.set(key, g);
     return g;
   }
 
-  blockTexture() {
-    if (this.blockTex) return this.blockTex;
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const x = c.getContext('2d');
-    x.fillStyle = '#fff'; x.fillRect(0, 0, 128, 128);
-    x.strokeStyle = 'rgba(0,0,0,.16)'; x.lineWidth = 3; x.strokeRect(0, 0, 128, 128);
-    x.fillStyle = 'rgba(0,0,0,.42)'; x.beginPath(); x.arc(64, 64, 128 * (HOLE_R / P) * 0.92, 0, 7); x.fill();
-    x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 3; x.beginPath(); x.arc(64, 64, 128 * (HOLE_R / P) + 2, 0, 7); x.stroke();
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return (this.blockTex = t);
+  // One cell of a block: smooth plastic, a groove towards the next cell, a hole with a bevelled rim.
+  // Returned as the maps of a material: colour, relief, and what is too deep to shine.
+  blockSkin() {
+    if (this.blockMaps) return this.blockMaps;
+    const N = 256, R = N * (HOLE_R / P), m = N / 2, disc = (x, r, fill) => { x.fillStyle = fill; x.beginPath(); x.arc(m, m, r, 0, 7); x.fill(); };
+    const colour = canvas(N, (x) => {
+      x.fillStyle = '#fff'; x.fillRect(0, 0, N, N);
+      x.strokeStyle = 'rgba(0,0,0,.2)'; x.lineWidth = 3; x.strokeRect(0, 0, N, N);
+      disc(x, R + 1, 'rgba(0,0,0,.16)');
+      const deep = x.createRadialGradient(m, m, 0, m, m, R - 5);
+      deep.addColorStop(0, 'rgba(0,0,0,.6)'); deep.addColorStop(0.72, 'rgba(0,0,0,.5)'); deep.addColorStop(1, 'rgba(0,0,0,.18)');
+      disc(x, R - 5, deep);
+    });
+    const height = canvas(N, (x) => {
+      x.fillStyle = '#e0e0e0'; x.fillRect(0, 0, N, N);
+      x.strokeStyle = '#a8a8a8'; x.lineWidth = 6; x.strokeRect(0, 0, N, N);
+      for (let r = R + 8, k = 0; r > R - 10; r -= 1, k++) disc(x, r, `rgb(${[0, 0, 0].map(() => Math.round(224 - 190 * (k / 18) ** 1.4)).join(',')})`);
+    });
+    const dull = canvas(N, (x) => { x.fillStyle = 'rgb(255,255,0)'; x.fillRect(0, 0, N, N); disc(x, R - 4, 'rgb(90,235,0)'); x.strokeStyle = 'rgb(150,255,0)'; x.lineWidth = 5; x.strokeRect(0, 0, N, N); });
+    const flat = texture(dull, { srgb: false });
+    return (this.blockMaps = { map: texture(colour), normalMap: relief(height, 3), aoMap: flat, roughnessMap: flat });
   }
+  blockMaterial(color) { return new THREE.MeshStandardMaterial({ color, roughness: 0.4, ...this.blockSkin() }); }
 
   // A wheel n cells wide, its axle along y before it is turned: tyre with treads, rim with holes.
   rimGeometry(n) {
@@ -313,17 +365,17 @@ export class View {
     for (let i = 0; i < treads; i++) for (const s of [-1, 1]) tyre.push(new THREE.BoxGeometry(1.5, w * 0.46, 1.4).rotateX(s * 0.35).translate(r - 0.72, s * w * 0.25, 0).rotateY(((i + (s > 0 ? 0.5 : 0)) / treads) * Math.PI * 2).toNonIndexed());
     const disc = new THREE.Shape().absarc(0, 0, inner, 0, Math.PI * 2), k = n > 3 ? 5 : 3, at = inner * 0.6, hr = inner * (n > 3 ? 0.24 : 0.2);
     for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2; disc.holes.push(new THREE.Path().absarc(Math.cos(a) * at, Math.sin(a) * at, hr, 0, Math.PI * 2, true)); }
-    const rim = new THREE.ExtrudeGeometry(disc, { depth: w * 0.62, bevelEnabled: false, curveSegments: 28 }).translate(0, 0, -w * 0.31).rotateX(Math.PI / 2);
+    const rim = new THREE.ExtrudeGeometry(disc, { depth: w * 0.62 - 0.8, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.4, bevelOffset: -0.4, bevelSegments: 2, curveSegments: 28 }).translate(0, 0, -w * 0.31 + 0.4).rotateX(Math.PI / 2);
     for (const g of tyre) g.deleteAttribute('uv');
-    const out = { tyre: mergeGeometries(tyre), rim, hub: new THREE.CylinderGeometry(3.3, 3.3, w + 0.8, 20) };
+    const out = { tyre: mergeGeometries(tyre), rim, hub: new THREE.CylinderGeometry(3.3, 3.3, w + 0.8, 24) };
     this.rimGeo.set(n, out);
     return out;
   }
   // Its meshes, with the hub at the origin and the axle along world axis k.
   rimMeshes(n, k, color) {
-    const q = this.rimGeometry(n), g = new THREE.Group(), std = (c, roughness) => new THREE.MeshStandardMaterial({ color: c, roughness });
-    const mat = std(color, 0.5);
-    g.add(new THREE.Mesh(q.tyre, std('#23262c', 0.9)), new THREE.Mesh(q.rim, mat), new THREE.Mesh(q.hub, std('#d9dde3', 0.4)));
+    const q = this.rimGeometry(n), g = new THREE.Group(), std = (c, roughness, metalness = 0) => new THREE.MeshStandardMaterial({ color: c, roughness, metalness });
+    const mat = std(color, 0.34);
+    g.add(new THREE.Mesh(q.tyre, std('#26282d', 0.82)), new THREE.Mesh(q.rim, mat), new THREE.Mesh(q.hub, std('#cfd4db', 0.28, 0.85)));
     if (k === 0) g.rotation.z = Math.PI / 2; else if (k === 2) g.rotation.x = Math.PI / 2;
     return { g, mat };
   }
@@ -347,22 +399,19 @@ export class View {
     this.rampGeo.set(key, g);
     return g;
   }
-  gripTexture() { // a slightly rough board
-    if (this.gripTex) return this.gripTex;
-    const c = document.createElement('canvas'), x = c.getContext('2d');
-    c.width = c.height = 64;
-    x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64); x.fillStyle = 'rgba(0,0,0,.16)';
-    for (const [i, j] of [[0, 0], [1, 1]]) x.fillRect(i * 32 + 4, j * 32 + 12, 24, 8);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    return (this.gripTex = t);
+  gripSkin() { // a board with raised bars, so the wheels hold
+    if (this.gripMaps) return this.gripMaps;
+    const bars = (x, fill) => { x.fillStyle = fill; for (const [i, j] of [[0, 0], [1, 1]]) { x.beginPath(); x.roundRect(i * 64 + 8, j * 64 + 25, 48, 14, 7); x.fill(); } };
+    const colour = canvas(128, (x) => { x.fillStyle = '#e9e9e9'; x.fillRect(0, 0, 128, 128); bars(x, '#fff'); x.strokeStyle = 'rgba(0,0,0,.16)'; x.lineWidth = 2; for (const [i, j] of [[0, 0], [1, 1]]) { x.beginPath(); x.roundRect(i * 64 + 8, j * 64 + 25, 48, 14, 7); x.stroke(); } });
+    const height = canvas(128, (x) => { x.fillStyle = '#606060'; x.fillRect(0, 0, 128, 128); x.filter = 'blur(1.5px)'; bars(x, '#d8d8d8'); });
+    return (this.gripMaps = { map: texture(colour), normalMap: relief(height, 2.4) });
   }
   // The plate of a crane: steel, a red ring, a copper heart, and a halo when it is on.
   magnetMeshes(p) {
     const g = new THREE.Group(), k = p.s.indexOf(Math.min(...p.s)), w = Math.min(...p.s.filter((_, i) => i !== k)) * P, h = p.s[k] * P;
-    const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45, metalness: 0.2 }), steel = new THREE.MeshStandardMaterial({ color: '#454b55', roughness: 0.4, metalness: 0.5 }), copper = new THREE.MeshStandardMaterial({ color: '#d98b3a', roughness: 0.35, metalness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.32 }), steel = new THREE.MeshStandardMaterial({ color: '#7b828d', roughness: 0.32, metalness: 0.9 }), copper = new THREE.MeshStandardMaterial({ color: '#e89a55', roughness: 0.25, metalness: 1 });
     const cyl = (r, t, m) => { const q = new THREE.Mesh(this.discGeo ||= new THREE.CylinderGeometry(1, 1, 1, 40), m); q.scale.set(r, t, r); g.add(q); return q; };
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(w - 0.3, h - 1.8, w - 0.3), steel); g.add(plate);
+    const plate = new Solid(softBox(w - 0.3, h - 1.8, w - 0.3, 0.5), steel); g.add(plate);
     cyl(w / 2 - 1.8, h - 0.4, mat); cyl(w / 2 - 5, h - 0.3, steel); cyl(w / 2 - 6.4, h - 0.2, copper);
     const halo = cyl(w / 2 + 1.6, h + 2.4, this.haloMat ||= new THREE.MeshBasicMaterial({ color: 0x55d8ff, transparent: true, opacity: 0.42, depthWrite: false }));
     halo.visible = false; halo.raycast = () => {}; halo.userData.flat = true;
@@ -376,33 +425,49 @@ export class View {
     this.toyGeo ||= new Map();
     if (kind === 'skittle') return this.skittleGeo ||= new THREE.LatheGeometry([[0, 0], [5, 0], [5.6, 1], [6.3, 7], [6.2, 11], [4.4, 17], [3, 21.5], [3, 23], [4.1, 27], [3.6, 30], [2, 31.5], [0, 31.9]].map(([r, z]) => new THREE.Vector2(r, z)), 28).rotateX(Math.PI / 2).translate(P / 2, P / 2, -P / 2);
     const key = (kind === 'ball' ? 'o' : 'c') + n, w = n * P - 0.3, c = ((n - 1) * P) / 2;
-    if (!this.toyGeo.has(key)) this.toyGeo.set(key, (kind === 'ball' ? new THREE.SphereGeometry(w / 2, 36, 24) : new THREE.BoxGeometry(w, w, w)).translate(c, c, c));
+    if (!this.toyGeo.has(key)) this.toyGeo.set(key, (kind === 'ball' ? moved(new THREE.SphereGeometry(w / 2, 40, 28), c, c, c) : moved(softBox(w, w, w, 0.7), c, c, c)));
     return this.toyGeo.get(key);
   }
-  toyTexture(kind, n) {
-    this.toyTex ||= new Map();
+  // Planks with their grain inside a frame, screwed at the corners; the heavy one is a steel box.
+  toySkin(kind, n) {
+    this.toyMaps ||= new Map();
     const key = kind + n;
-    if (this.toyTex.has(key)) return this.toyTex.get(key);
-    const S = 256, c = document.createElement('canvas'), x = c.getContext('2d');
-    c.width = c.height = S;
-    x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
-    if (kind === 'skittle') { // the two red rings round the neck
-      x.fillStyle = '#e0301e'; for (const u of [0.5, 0.62]) x.fillRect(0, S * (1 - u) - 9, S, 14);
-    } else if (kind === 'ball') { // panels, so you see it roll
-      x.fillStyle = '#f6efe2';
-      for (let i = 0; i < 4; i++) x.fillRect((i * S) / 4, 0, S / 8, S);
-      x.fillStyle = 'rgba(20,20,24,.85)'; x.fillRect(0, S / 2 - 7, S, 14);
-    } else {
-      for (let i = 0; i < 5; i++) { x.fillStyle = `rgba(0,0,0,${0.03 + (i % 2) * 0.07})`; x.fillRect(0, (i * S) / 5, S, S / 5); x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(0, (i * S) / 5 - 1, S, 3); }
-      x.strokeStyle = 'rgba(60,34,10,.55)'; x.lineWidth = 26; x.strokeRect(13, 13, S - 26, S - 26);
-      x.strokeStyle = 'rgba(0,0,0,.45)'; x.lineWidth = 3; x.strokeRect(27, 27, S - 54, S - 54); x.strokeRect(2, 2, S - 4, S - 4);
-      x.fillStyle = 'rgba(0,0,0,.5)';
-      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { x.beginPath(); x.arc(((i + 0.5) * S) / n, ((j + 0.5) * S) / n, (S / n) * 0.17, 0, 7); x.fill(); }
+    if (this.toyMaps.has(key)) return this.toyMaps.get(key);
+    const S = 256, steel = kind === 'heavy', hole = (S / n) * 0.17, rnd = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const eachHole = (fn) => { for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) fn(((i + 0.5) * S) / n, ((j + 0.5) * S) / n); };
+    let maps;
+    if (kind === 'skittle') maps = { map: texture(canvas(S, (x) => { x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); x.fillStyle = '#e0301e'; for (const u of [0.5, 0.62]) x.fillRect(0, S * (1 - u) - 9, S, 14); })) };
+    else if (kind === 'ball') maps = { map: texture(canvas(S, (x) => { x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); x.fillStyle = '#f6efe2'; for (let i = 0; i < 4; i++) x.fillRect((i * S) / 4, 0, S / 8, S); x.fillStyle = 'rgba(20,20,24,.85)'; x.fillRect(0, S / 2 - 7, S, 14); })) };
+    else {
+      const screws = [22, S - 22], colour = canvas(S, (x) => {
+        x.fillStyle = '#fff'; x.fillRect(0, 0, S, S);
+        for (let i = 0; i < 5; i++) {
+          const y = (i * S) / 5;
+          x.fillStyle = `rgba(0,0,0,${steel ? 0.02 : 0.03 + rnd(i, n) * 0.13})`; x.fillRect(0, y, S, S / 5);
+          if (!steel) for (let k = 0; k < 26; k++) { // the grain
+            const u = y + rnd(i, k) * (S / 5), a = rnd(k, i + 9) * 40;
+            x.strokeStyle = `rgba(${k % 3 ? '70,38,10' : '255,225,170'},${0.05 + rnd(k, i) * 0.13})`; x.lineWidth = 1 + rnd(k, 3) * 1.6;
+            x.beginPath(); x.moveTo(a, u); x.bezierCurveTo(S * 0.3, u + 4 * (rnd(k, 5) - 0.5), S * 0.6, u + 6 * (rnd(k, 6) - 0.5), S, u + 3 * (rnd(k, 7) - 0.5)); x.stroke();
+          }
+          if (!steel) { x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(0, y - 1, S, 3); }
+        }
+        x.strokeStyle = steel ? 'rgba(20,24,32,.35)' : 'rgba(78,44,14,.5)'; x.lineWidth = 34; x.strokeRect(17, 17, S - 34, S - 34);
+        x.strokeStyle = 'rgba(0,0,0,.4)'; x.lineWidth = 2; x.strokeRect(35, 35, S - 70, S - 70);
+        x.fillStyle = 'rgba(0,0,0,.75)'; eachHole((a, b) => { x.beginPath(); x.arc(a, b, hole, 0, 7); x.fill(); });
+        for (const a of screws) for (const b of screws) { x.fillStyle = steel ? '#c9cdd4' : '#b9b3a8'; x.beginPath(); x.arc(a, b, 7, 0, 7); x.fill(); x.strokeStyle = 'rgba(0,0,0,.6)'; x.lineWidth = 2; x.beginPath(); x.moveTo(a - 4, b - 3); x.lineTo(a + 4, b + 3); x.stroke(); }
+      });
+      const height = canvas(S, (x) => {
+        x.fillStyle = '#909090'; x.fillRect(0, 0, S, S);
+        if (!steel) for (let i = 0; i < 5; i++) { x.fillStyle = '#303030'; x.fillRect(0, (i * S) / 5 - 2, S, 5); }
+        x.strokeStyle = '#d8d8d8'; x.lineWidth = 34; x.strokeRect(17, 17, S - 34, S - 34);
+        x.fillStyle = '#202020'; eachHole((a, b) => { x.beginPath(); x.arc(a, b, hole, 0, 7); x.fill(); });
+        x.fillStyle = '#fff'; for (const a of screws) for (const b of screws) { x.beginPath(); x.arc(a, b, 7, 0, 7); x.fill(); }
+        x.filter = 'blur(1.2px)'; x.drawImage(x.canvas, 0, 0);
+      });
+      maps = { map: texture(colour), normalMap: relief(height, 1.6) };
     }
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    this.toyTex.set(key, t);
-    return t;
+    this.toyMaps.set(key, maps);
+    return maps;
   }
 
   labelTexture(text) {
@@ -425,34 +490,42 @@ export class View {
   servoMeshes(part) {
     const sp = servoSpec(part) || SERVO_MODELS.SG90, b = servoLocalBox(part);
     const body = new THREE.Group(), horn = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.5 });
-    const topMat = new THREE.MeshStandardMaterial({ color: sp.top, roughness: 0.5 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(b.h[0] * 2, b.h[1] * 2, b.h[2] * 2), mat);
-    box.position.set(...b.c);
-    const tabs = new THREE.Mesh(new THREE.BoxGeometry(b.h[0] * 2 + sp.body[1] * 0.85, 2.4, b.h[2] * 2), mat);
-    tabs.position.set(b.c[0], b.c[1] - b.h[1] + 5.5, 0);
-    const boss = new THREE.Mesh(new THREE.CylinderGeometry(b.h[2] * 0.92, b.h[2] * 0.92, SERVO_GAP + 1.2, 28), topMat);
-    boss.position.set(0, b.c[1] - b.h[1] - (SERVO_GAP + 1.2) / 2 + 1.2, 0);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(b.h[0] * 2, 1.2, b.h[2] * 2), topMat);
-    cap.position.set(b.c[0], b.c[1] - b.h[1] + 0.6, 0);
-    body.add(box, cap, boss);
-    if (!sp.spin) body.add(tabs);
+    const mat = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.32 }), topMat = new THREE.MeshStandardMaterial({ color: sp.top, roughness: 0.36 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xd5dae1, roughness: 0.24, metalness: 0.95 }), dark = new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.5 });
+    const X = b.h[0] * 2, L = b.h[1] * 2, Z = b.h[2] * 2, front = b.c[1] - b.h[1], add = (m, x, y, z) => { m.position.set(x, y, z); body.add(m); return m; };
+    if (sp.name === 'N20') { // a brass gearbox, a steel can, a black cap
+      add(new Solid(softBox(X, 9, Z, 0.4), mat), b.c[0], front + 4.5, 0);
+      add(new Solid(softBox(X - 0.6, L - 10.5, Z - 0.6, 2.4), metal), b.c[0], front + 9 + (L - 10.5) / 2, 0);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(Z * 0.4, Z * 0.4, 1.5, 24), dark), b.c[0], front + L - 0.75, 0);
+      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.6), front - 0.2, z * (Z / 2 - 1.6));
+    } else {
+      // two halves with a thin gap, a lid of another colour, four screws that hold it
+      add(new Solid(softBox(X, L, Z, 0.7), mat), b.c[0], b.c[1], 0);
+      add(new Solid(softBox(X + 0.12, 0.35, Z + 0.12, 0.1), dark), b.c[0], front + L * 0.72, 0);
+      add(new Solid(softBox(X + 0.16, 1.4, Z + 0.16, 0.5), topMat), b.c[0], front + 0.6, 0);
+      for (const x of [1, -1]) for (const z of [1, -1]) add(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.5, 14), metal), b.c[0] + x * (X / 2 - 1.9), front - 0.25, z * (Z / 2 - 1.9));
+      if (!sp.spin) {
+        const reach = sp.body[1] * 0.85, at = X / 2 + reach / 4;
+        add(new Solid(softBox(X + reach, 2.4, Z, 0.5), mat), b.c[0], front + 5.5, 0);
+        for (const x of [1, -1]) for (const z of sp.body[1] > 15 ? [1, -1] : [0]) add(new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 2.6, 18), dark), b.c[0] + x * at, front + 5.5, z * Z * 0.25);
+      }
+    }
+    add(new THREE.Mesh(new THREE.CylinderGeometry(b.h[2] * 0.86, b.h[2] * 0.92, SERVO_GAP + 0.9, 32), topMat), 0, front - (SERVO_GAP + 0.9) / 2 + 1.2, 0);
     for (const side of [1, -1]) {
-      const lab = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(b.h[0] * 1.5, 26), Math.min(b.h[0] * 1.5, 26) * 0.3125), new THREE.MeshBasicMaterial({ map: this.labelTexture(sp.name) }));
-      lab.position.set(b.c[0], b.c[1] + b.h[1] * 0.25, side * (b.h[2] + 0.06));
+      const lab = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(b.h[0] * 1.5, 26), Math.min(b.h[0] * 1.5, 26) * 0.3125), new THREE.MeshStandardMaterial({ map: this.labelTexture(sp.name), roughness: 0.45 }));
+      lab.position.set(b.c[0], b.c[1] + b.h[1] * (sp.name === 'N20' ? 0.4 : 0.12), side * (b.h[2] + (sp.name === 'N20' ? -0.24 : 0.1)));
       lab.rotation.set(0, side === 1 ? 0 : Math.PI, Math.PI);
       lab.userData.flat = true;
       body.add(lab);
     }
-    const metal = new THREE.MeshStandardMaterial({ color: 0xd9dde3, roughness: 0.35, metalness: 0.4 });
-    const white = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.5 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.35 });
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 0.88, HOLE_R * 0.88, LAYER + 2.4, 12), metal);
     shaft.position.y = -0.2;
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 1.1, 28), white);
     disc.position.y = LAYER / 2 + 0.55;
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(15, 1.1, 5), white);
+    const arm = new Solid(softBox(15, 1.1, 5, 0.3), white);
     arm.position.set(3, LAYER / 2 + 0.55, 0);
-    const screw = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.4 }));
+    const screw = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0x4a505a, roughness: 0.3, metalness: 0.9 }));
     screw.position.y = -LAYER / 2 - 1.5;
     horn.add(shaft, screw);
     if (!sp.spin) horn.add(disc, arm);
@@ -464,8 +537,8 @@ export class View {
     const g = new THREE.Group();
     let mat, horn, halo;
     if (p.toy) {
-      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: p.toy === 'heavy' ? 0.4 : 0.7, metalness: p.toy === 'heavy' ? 0.35 : 0, map: this.toyTexture(p.toy, p.s[0]) });
-      g.add(new THREE.Mesh(this.toyGeometry(p.toy, p.s[0]), mat));
+      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: { heavy: 0.38, ball: 0.3, skittle: 0.22 }[p.toy] ?? 0.72, metalness: p.toy === 'heavy' ? 0.75 : 0, ...this.toySkin(p.toy, p.s[0]) });
+      g.add(new Solid(this.toyGeometry(p.toy, p.s[0]), mat));
     } else if (p.wheel) {
       const m = this.rimMeshes(Math.max(...p.s), wheelAxis(p), p.color);
       mat = m.mat; m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
@@ -475,14 +548,14 @@ export class View {
       ({ mat, halo } = m); m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
       g.add(m.g);
     } else if (p.ramp) {
-      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8, map: this.gripTexture() });
+      mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.5, metalness: 0.25, ...this.gripSkin() });
       const geo = this.rampGeometry(p), edges = new THREE.LineSegments(geo.userData.edges, this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
       edges.raycast = () => {};
       g.add(new THREE.Mesh(geo, mat), edges);
     } else if (isBlock(p)) {
-      mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[1], roughness: 0.55, map: this.blockTexture() });
+      mat = this.blockMaterial(p.color || BEAM_COLORS[1]);
       const geo = this.blockGeometry(p.s);
-      g.add(new THREE.Mesh(geo, mat));
+      g.add(new Solid(geo, mat));
       const edges = new THREE.LineSegments(geo.userData.edges, this.edgeMat ||= new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
       edges.raycast = () => {};
       g.add(edges);
@@ -492,7 +565,7 @@ export class View {
       g.add(sm.body);
       horn = sm.horn;
     } else {
-      mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[(p.layer - 1) % BEAM_COLORS.length], roughness: 0.45, metalness: 0.0 });
+      mat = new THREE.MeshStandardMaterial({ color: p.color || BEAM_COLORS[(p.layer - 1) % BEAM_COLORS.length], roughness: 0.32 });
       g.add(new THREE.Mesh(this.beamGeometry(p.holes), mat), new THREE.Mesh(this.guideGeometry(p.holes), mat));
     }
     return { g, mat, horn, halo };
@@ -501,6 +574,7 @@ export class View {
   // ---------------------------------------------------------------- document
   rebuild(doc) {
     this.doc = doc;
+    this.edition = (this.edition || 0) + 1;
     const was = this.glides ? new Map([...this.glides].map((id) => [id, this.objects.get(id)?.group]).filter(([, g]) => g)) : null;
     for (const o of this.objects.values()) o.group.removeFromParent();
     this.objects.clear();
@@ -659,7 +733,7 @@ export class View {
   pinMesh(pin, len) {
     const g = new THREE.Group();
     const color = pin.type === 'weld' ? 0xb3261e : pin.type === 'servo' ? 0x1e5bd6 : 0x6d737c;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial(pin.type === 'hinge' ? { color: 0xaab1bb, roughness: 0.28, metalness: 0.9 } : { color, roughness: 0.38 });
     const shaft = new THREE.Mesh(pin.type === 'weld' ? new THREE.BoxGeometry(HOLE_R * 1.3, len, HOLE_R * 1.3) : new THREE.CylinderGeometry(HOLE_R * 0.92, HOLE_R * 0.92, len, 20), mat);
     if (pin.type === 'weld') shaft.rotation.y = Math.PI / 4;
     shaft.castShadow = true;
@@ -691,14 +765,14 @@ export class View {
       // see-through, so the strings wrapped round it stay visible; a solid rim keeps its shape readable
       const mat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.35, transparent: true, opacity: 0.5, depthWrite: false });
       const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w * 0.5, 32), mat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(r + 1.2, 0.45, 8, 40), new THREE.MeshStandardMaterial({ color: 0x8d949e, roughness: 0.5 }));
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(r + 1.2, 0.45, 8, 40), new THREE.MeshStandardMaterial({ color: 0xb4bbc5, roughness: 0.3, metalness: 0.85 }));
       rim.rotation.x = Math.PI / 2;
       rim.userData.keep = true;
       g.add(rim);
       const fl1 = new THREE.Mesh(new THREE.CylinderGeometry(r + 1.2, r + 1.2, w * 0.25, 32), mat);
       const fl2 = fl1.clone();
       fl1.position.y = w * 0.375; fl2.position.y = -w * 0.375;
-      const axle = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER, 16), new THREE.MeshStandardMaterial({ color: 0x6d737c }));
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER, 16), new THREE.MeshStandardMaterial({ color: 0xaab1bb, roughness: 0.28, metalness: 0.9 }));
       axle.position.y = LAYER / 2;
       core.castShadow = false;
       g.add(core, fl1, fl2, axle);
@@ -707,7 +781,7 @@ export class View {
       const mat = new THREE.MeshStandardMaterial({ color: 0x30343b, roughness: 0.5 });
       const drum = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 32), mat);
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, w + 0.4, 6), new THREE.MeshStandardMaterial({ color: 0xff9f1c, roughness: 0.4 }));
-      const box = new THREE.Mesh(new THREE.BoxGeometry(r * 2.6, LAYER - 1, r * 2.6), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.7 }));
+      const box = new Solid(softBox(r * 2.6, LAYER - 1, r * 2.6, 0.7), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.45 }));
       box.position.y = LAYER;
       g.add(drum, cap, box);
       g.userData.mat = mat;
@@ -953,13 +1027,11 @@ export class View {
   render() {
     if (this.camAnim) this.stepCamAnim();
     else if (!this.fp) this.controls.update();
-    this.renderer.render(this.scene, this.camera);
-    if (this.fp && this.hand) { // what you hold, drawn over everything
-      this.renderer.autoClear = false;
-      this.renderer.clearDepth();
-      this.renderer.render(this.hand.scene, this.hand.camera);
-      this.renderer.autoClear = true;
-    }
+    if (this.fp) { // what you hold is drawn last, over everything
+      const h = this.hand;
+      if (h) h.scene.environment = this.scene.environment;
+      this.finish.render(this.scene, this.camera, h && (() => { const r = this.renderer; r.autoClear = false; r.clearDepth(); r.render(h.scene, h.camera); r.autoClear = true; }));
+    } else this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
   }
 
