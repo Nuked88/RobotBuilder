@@ -18,7 +18,8 @@ import { CHALLENGES, challengeDoc } from './challenges.js';
 import { createNoise, createGame, result, starsOf, ICE } from './play.js';
 import { createGuide, itemFor } from './guide.js';
 import { createRide } from './driver.js';
-import { PLANS, SOLUTIONS } from './plans.js';
+import { PLANS, SOLUTIONS, planDoc } from './plans.js';
+import { stringRoute } from './physics.js';
 import { mirror } from './look.js';
 import { softBox } from './shapes.js';
 import { createDust, GRASS } from './dust.js';
@@ -87,7 +88,7 @@ export function createWorld(api) {
   // tones: [from Hz, to Hz, seconds, loudness, wave]; hits: [loudness, seconds, low-pass Hz], a dab of noise
   const TONES = {
     place: [[190, 95, 0.09, 0.2, 'triangle']], pick: [[520, 760, 0.07, 0.05, 'sine']], pop: [[300, 900, 0.1, 0.08, 'sine']], done: [[660, 990, 0.24, 0.07, 'triangle']],
-    stick: [[240, 130, 0.1, 0.2, 'triangle'], [620, 930, 0.12, 0.05, 'sine']], turn: [[380, 460, 0.045, 0.07, 'triangle']], ice: [[1500, 2300, 0.2, 0.05, 'sine']],
+    stick: [[240, 130, 0.1, 0.2, 'triangle'], [620, 930, 0.12, 0.05, 'sine']], turn: [[380, 460, 0.045, 0.07, 'triangle']], clunk: [[170, 110, 0.07, 0.16, 'square'], [120, 80, 0.12, 0.14, 'triangle']], ice: [[1500, 2300, 0.2, 0.05, 'sine']],
     slow: [[520, 170, 0.3, 0.07, 'sine']], fast: [[170, 520, 0.2, 0.07, 'sine']], no: [[170, 120, 0.11, 0.12, 'triangle']], undo: [[540, 300, 0.09, 0.07, 'sine']], click: [[640, 560, 0.035, 0.05, 'triangle']],
     break: [[150, 60, 0.12, 0.14, 'triangle']], step: [], land: [[95, 55, 0.09, 0.16, 'sine']],
   };
@@ -379,7 +380,7 @@ export function createWorld(api) {
 
   // ---------------------------------------------------------------- aiming
   function lookAt(x = cx(), y = cy()) {
-    let hit = view.pickObject(x, y);
+    let hit = view.pickObject(x, y, handy() && !running());
     if (!running()) { // looking through a hole of a beam still means that beam
       const h = api.hoverTarget(x, y, { shafts: false }), eye = view.camera.position;
       if (h?.t === 'hole' && h.i >= 0 && hit?.id !== h.part.id) {
@@ -419,6 +420,15 @@ export function createWorld(api) {
     const label = (t, cls = '') => { const el = $('wAim'); if (el.textContent !== t) el.textContent = t; el.className = 'waim ' + cls; };
     frame.visible = false;
     if (ride.on) { aim = null; label(''); drawTip(); return; }
+    if (S.nodeDrag) { // a point of a string follows your eyes, once you look somewhere else
+      const d = S.nodeDrag;
+      aim = null; outline.visible = patch.visible = false; api.setHover(null);
+      if (!d.moved && Math.hypot(short(w.yaw - d.yaw), w.pitch - d.pitch) > 0.03) d.moved = true;
+      api.updateNodeDrag(cx(), cy());
+      label(d.text, d.bad ? 'bad' : d.warn ? 'warn' : d.cand ? 'ok' : '');
+      drawTip();
+      return;
+    }
     if (spin && performance.now() - spin.t > 160) label(turning() || ready() || rimFree() ? 'Muovi il mouse: di lato gira, su e giù ribalta' : 'Guarda un pezzo per girarlo');
     if (S.carry) {
       const c = S.carry, to = c.link?.to;
@@ -439,6 +449,7 @@ export function createWorld(api) {
     // the hand means the whole piece, and it does not have to be dead on it
     if (!aim && handy() && !running()) { const q = pickNear(), f = q && findById(S.doc, q.id); if (f) aim = { ...q, coll: f.coll, obj: f.obj, name: f.obj.name || partLabel(f.obj) }; }
     if (aim?.cell && handy()) delete aim.cell;
+    { const on = handy() && !running() && aim?.coll === 'strings'; if (on || S.strand) api.aimStrand(on ? aim.id : null, aim?.point); }
     outline.visible = !!aim?.cell && !S.rimDraft;
     frame.visible = handy() && !running() && aim?.coll === 'parts' && !aim.obj.fixed;
     if (frame.visible) frameOn(aim.obj);
@@ -447,7 +458,8 @@ export function createWorld(api) {
     if (aim && !running() && (aim.id !== looseFor || performance.now() - looseT > 800)) { looseFor = aim.id; looseT = performance.now(); findLoose(); }
     const falls = aim && !running() && loose.has(aim.id) && !aim.obj.toy;
     const here = w.step && guideAim();
-    if (here) label('Clic per posarlo qui', 'ok');
+    if (here) label(item().tool === 'string' ? 'Clic per legarlo qui' : 'Clic per posarlo qui', 'ok');
+    else if (!spin && S.strand) label(`${aim.name} · ${S.strand.plus ? 'un punto nuovo qui' : `punto ${S.strand.i + 1}${S.strand.off ? ', non tocca la puleggia' : ''}`}`, S.strand.off ? 'warn' : '');
     else if (!spin) label(aim && !S.rimDraft ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
     // the cells of the ground around where you are aiming
     const g = !running() && !w.step && item().tool !== 'select' && !S.draw ? view.pickSurface(cx(), cy()) : null;
@@ -463,6 +475,8 @@ export function createWorld(api) {
   function useItem() {
     const it = item();
     if (!it) return;
+    if (it.tool === 'string' && half && !S.stringDraft) { if (half.undo === S.undo && half.d.anchors.every(api.anchorPos)) S.stringDraft = half.d; half = null; }
+    if (it.tool === 'string' && S.stringDraft) S.stringDraft.kind = it.kind;
     S.toy = it.toy || null; S.rim = it.rim || null;
     if (w.step) { S.toy = S.rim = null; api.setTool('select', true); return; } // the hologram shows where it goes
     api.setTool(it.tool);
@@ -471,6 +485,15 @@ export function createWorld(api) {
     if (it.tool === 'servo') S.servoModel = it.model;
     if (it.tool === 'pulley') S.pulleyR = it.r;
     if (it.tool === 'string') S.stringKind = it.kind;
+  }
+  // Changing tool half way: with two points it is already a string, with one it waits for you to come back.
+  let half = null; // `undo` tells one project from another
+  function leaveString() {
+    const d = S.stringDraft;
+    if (!d) return;
+    const tied = d.anchors.findLastIndex((a) => a.t !== 'pulley') + 1, n = count();
+    if (tied > 1) { newFrom = S.doc.nextId; api.finishString(); if (count() !== n) afterBuild(n); else api.select(null); api.toast(`Filo teso tra ${tied} punti. Z lo toglie.`); }
+    else { half = { d, undo: S.undo }; S.stringDraft = null; api.updateNodes(); api.clearGhost(); if (d.anchors.length) api.toast('Il filo ti aspetta: riprendi il Filo e continua da dove eri.'); }
   }
   const count = () => S.doc.parts.length + S.doc.pins.length + S.doc.pulleys.length + S.doc.winches.length + S.doc.strings.length;
   function afterBuild(n) {
@@ -486,6 +509,7 @@ export function createWorld(api) {
 
   function useDown() {
     if (running()) { if (S.drag) { letGo(); return; } grab(); return; }
+    if (S.nodeDrag) { press = null; tieNode(); return; }
     if (S.carry) { press = null; dropIt(); return; }
     if (guide.target && (w.step || guideAim())) { press = null; if (guideAim()) placeNext(); else { sound('no'); api.toast('Il prossimo pezzo va sulla sagoma azzurra: guardala e clicca.'); } return; }
     const it = item(), n = count(), x = cx(), y = cy();
@@ -536,10 +560,11 @@ export function createWorld(api) {
     newFrom = S.doc.nextId;
     const r = guide.place();
     if (!r) return;
+    if (r.knot) { sound('stick'); burst({ x: r.at[0], y: r.at[1], z: r.at[2] }, '#7fd0ff', 6); swing = 1; drawTip(); return; }
     placed++; swing = 1;
     sound('place'); sound('note', 0.04, SCALE[Math.min(SCALE.length - 1, r.i)]);
-    const t = docBounds({ parts: [r.part], pulleys: [], winches: [] });
-    burst({ x: (t.min[0] + t.max[0]) / 2, y: (t.min[1] + t.max[1]) / 2, z: (t.min[2] + t.max[2]) / 2 }, '#7fd0ff', 8);
+    burst({ x: r.at[0], y: r.at[1], z: r.at[2] }, '#7fd0ff', 8);
+    if (guide.open) view.showRoute(null);
     popNew(); unstick(); api.select(null); looseFor = null;
     if (r.moved) api.toast('Ho tolto un tuo pezzo che stava in mezzo. Z lo riporta.');
     if (r.last) { [784, 988, 1175].forEach((f, i) => sound('note', 0.12 + i * 0.1, f)); }
@@ -585,20 +610,25 @@ export function createWorld(api) {
     const held = running() ? S.sim.holding() : [];
     for (const id of held) { const p = S.doc.parts.find((q) => q.id === id), o = view.objects.get(id)?.group; if (o) did.lift = Math.max(did.lift, o.position.z - p.c[2]); }
     if (!running() || held.length) did.dropped = false; else if (did.lift > 5) did.dropped = true;
-    return { running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size, holding: held.length, lift: did.lift, dropped: did.dropped };
+    // and with the crate, whatever lifts it: how high it is now, how far from where it was, put down again
+    let up = 0, away = 0;
+    if (running()) for (const p of S.doc.parts) if (p.toy === 'crate') { const o = view.objects.get(p.id)?.group; if (o) { up = Math.max(up, o.position.z - p.c[2]); away = Math.max(away, Math.hypot(o.position.x - p.c[0], o.position.y - p.c[1])); } }
+    did.high = Math.max(did.high || 0, up);
+    return { up, away, landed: did.high > 30 && up < 2.5 && away > 60, running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size, holding: held.length, lift: did.lift, dropped: did.dropped };
   }
   let guideHtml = '';
   function tickGuide(now, challenge) {
     const s = guide.tick(now, !running() && w.state === 'play') || guide.state(), el = $('wQuest');
     arrow(w.state === 'play' ? guide.target : null);
     if (!s) { guideHtml = ''; did.i = null; if (w.step) { w.step = null; useItem(); holdItem(); drawBar(); drawTip(); } return false; }
-    const own = s.have.filter((p) => p && isServo(p)), all = api.motors();
+    const own = s.have.filter((p, k) => p && (s.parts[k].coll === 'winches' || (!s.parts[k].coll && isServo(p)))), all = api.motors();
     const pull = all.find((m) => m.kind === 'magnet' && s.have.some((p) => p?.id === m.id));
     const say = (t) => t.replace('{m}', letter(pull?.keys[0]) || 'il suo tasto').replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
     if (!running() && s.i !== did.i) { did.i = s.i; w.step = s.next ? itemFor(s.next) : null; if (w.step && !ITEMS.has(w.step)) w.step = bar[0]; useItem(); holdItem(); drawBar(); drawTip(); }
+    if (s.knots && !running() && w.step) { if (now - ropeT > 33) { ropeT = now; view.showRoute(guide.rope(), '#ff7a35', true); } } else if (ropeT) { ropeT = 0; view.showRoute(null); }
     if (challenge && running()) { game.hint = s.next ? '' : say(s.plan.how); guideHtml = ''; return false; }
     let body;
-    if (s.next) body = `<b>${s.plan.name}<em>${s.i + 1} di ${s.total}</em></b><span>${s.note}</span><i class="wprog"><u style="width:${(s.i / s.total) * 100}%"></u></i><small>Clicca sulla sagoma azzurra. H chiude la guida.</small>`;
+    if (s.next) body = `<b>${s.plan.name}<em>${s.i + 1} di ${s.total}</em></b><span>${s.note}</span><i class="wprog"><u style="width:${(s.i / s.total) * 100}%"></u></i><small>Clicca sulla ${s.next.anchors ? 'pallina' : 'sagoma'} azzurra. H chiude la guida.</small>`;
     else if (s.plan.how) body = `<b>Pronta!</b><span>${say(s.plan.how)}</span><small>Poi prova a farne una tua, migliore. H chiude la guida.</small>`;
     else {
       const steps = s.plan.then;
@@ -611,6 +641,7 @@ export function createWorld(api) {
     el.hidden = false;
     return true;
   }
+  let ropeT = 0;
   // The way to the hologram when it is out of sight.
   function arrow(t) {
     const el = $('wArrow'), cam = view.camera;
@@ -637,26 +668,49 @@ export function createWorld(api) {
     return Math.sign(g) * Math.floor((Math.abs(g) + 2) / 10);
   }
 
+  // ---- the hand on a string: a click takes the point, it follows your eyes, a click ties it there
+  function takeNode() {
+    if (!S.strand) api.aimStrand(aim.id, aim.point);
+    if (!api.takeNode()) return false;
+    Object.assign(S.nodeDrag, { yaw: w.yaw, pitch: w.pitch });
+    outline.visible = frame.visible = false; api.setHover(null); spun = null;
+    sound('pick'); drawTip();
+    return true;
+  }
+  function tieNode() {
+    const d = S.nodeDrag;
+    if (d.moved) api.updateNodeDrag(cx(), cy());
+    if (d.bad || (d.moved && d.now?.loose)) { sound('no'); return; } // it says why under the crosshair
+    const gone = d.now?.gone, at = d.now?.way.pts, done = api.endNode();
+    if (done && !gone && at) { const p = api.anchorPos(d.cand[d.now.at]); if (p) burst(p, '#63e06a', 7); }
+    sound(done ? (gone ? 'pop' : 'stick') : 'pop'); if (done) swing = 1;
+    api.select(null); useItem(); drawTip();
+  }
   const strung = () => api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.');
   function nothingHere() { sound('no'); api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
   // Carrying: a click takes, another leaves. Holding the button down and letting go works too.
   function take3d({ copy = false, whole = shift() } = {}) {
+    if (aim?.coll === 'strings' && !copy && !whole) { leaveString(); return takeNode(); }
     const at = aim && aim.coll !== 'strings' && aim.coll !== 'pins' ? aim : pickNear();
-    if (!at) { api.toast(aim ? 'Un filo o un perno non si sposta da solo: prendi il pezzo, oppure premi F per cambiarlo.' : 'Guarda un pezzo e clicca per prenderlo.'); return false; }
+    if (!at) { api.toast(aim ? (aim.coll === 'strings' ? 'Un filo segue i pezzi a cui è legato: copia o sposta quelli.' : 'Un perno non si sposta da solo: prendi il pezzo, oppure premi F per cambiarlo.') : 'Guarda un pezzo e clicca per prenderlo.'); return false; }
     if (locked(findById(S.doc, at.id)?.obj)) return false;
+    leaveString();
     while (stepBack()) { /* drop what was half drawn */ }
     outline.visible = frame.visible = false; api.setHover(null);
+    leant = copy ? null : api.leaning();
     if (!api.carry.start(at.id, { whole, copy, point: at.point || null, eye: copy ? null : [cx(), cy()] })) return false;
     spun = null; api.updateGhost(cx(), cy());
     if (S.carry.freed && at.point) { burst(at.point, '#63e06a', 7); sound('pop'); } else sound('pick');
     drawTip();
     return true;
   }
+  let leant = null; // which strings leaned on which pulleys before the piece was taken
   function dropIt() {
     api.carry.update(cx(), cy());
     const servo = S.carry.kind === 'servo' && S.carry.socket ? S.carry.main.angle : null;
     const r = api.carry.drop();
     if (!r) { sound('no'); return; }
+    api.refit(leant); leant = null;
     if (r.back) { sound('place'); cues.clear(); api.select(null); useItem(); drawTip(); return; }
     if (r.link?.p) { burst({ x: r.link.p[0], y: r.link.p[1], z: r.link.p[2] }, '#63e06a', 9); sound('stick'); } else sound('place');
     for (const id of r.ids) if (r.ids.length < 12) view.pop(id);
@@ -667,6 +721,7 @@ export function createWorld(api) {
   function useUp() {
     if (S.drag && (!press || performance.now() - press.t > 260)) { letGo(); return; } // a short click keeps hold of it
     if (S.drag) return;
+    if (S.nodeDrag) { if (press && performance.now() - press.t > 260 && S.nodeDrag.moved) tieNode(); press = null; return; }
     if (S.carry) { if (press && performance.now() - press.t > 260 && Math.hypot(w.yaw - press.yaw, w.pitch - press.pitch) > 0.05) dropIt(); press = null; return; }
     if (!press) return;
     const pr = press, held = performance.now() - pr.t > 260 && Math.hypot(w.yaw - pr.yaw, w.pitch - pr.pitch) > 0.05;
@@ -688,7 +743,9 @@ export function createWorld(api) {
   }
   // Step back from what you were drawing. True if there was something.
   function stepBack() {
-    if (S.carry) { api.carry.cancel(); cues.clear(); press = null; useItem(); sound('pop'); }
+    if (w.step && guide.untie()) sound('pop');
+    else if (S.nodeDrag) { api.endNode(false); press = null; useItem(); sound('pop'); }
+    else if (S.carry) { api.carry.cancel(); cues.clear(); press = null; useItem(); sound('pop'); }
     else if (S.blockDraft || S.rimDraft) { S.blockDraft = S.rimDraft = null; press = null; }
     else if (S.draw) S.draw = null;
     else if (S.stringDraft) { S.stringDraft.anchors.pop(); if (!S.stringDraft.anchors.length) S.stringDraft = null; api.updateNodes(); }
@@ -760,7 +817,13 @@ export function createWorld(api) {
     return p ? [p] : null;
   }
   function turn(how, dir = 1) {
-    if (running() || S.draw || S.stringDraft || S.blockDraft || S.rimDraft) return;
+    if (!running() && (S.nodeDrag || S.stringDraft || S.strand)) { // on a string: the other way round the pulley
+      const off = !S.nodeDrag && !S.stringDraft && S.strand.pulley;
+      if (api.flipNode()) { sound('turn'); if (off) useItem(); } else if (!S.stringDraft) api.toast('Un filo si gira solo attorno a una puleggia: guarda quel punto e premi R.');
+      drawTip();
+      return;
+    }
+    if (running() || S.draw || S.blockDraft || S.rimDraft) return;
     if (rimFree()) { // the wheel you are about to put on the grass: R turns it round, T lays it down and up again
       S.rimLay = how === 'yaw' ? (S.rimLay === 0 ? 1 : 0) : S.rimLay === 2 ? 0 : 2;
       api.updateGhost(cx(), cy());
@@ -785,8 +848,9 @@ export function createWorld(api) {
       const p = turning()?.[0];
       if (!p) { api.toast(aim && aim.coll !== 'parts' ? 'Questo segue il pezzo su cui è montato: gira quello.' : 'Guarda un pezzo per girarlo, oppure prendilo con la mano (0).'); return; }
       if (locked(p)) return;
-      const r = api.carry.spin(p.id, how, dir);
+      const was = api.leaning(), r = api.carry.spin(p.id, how, dir);
       if (!r) { sound('no'); return; }
+      api.refit(was);
       spun = { id: p.id, yaw: w.yaw, pitch: w.pitch, pos: w.pos.clone() };
       if (!spin) { const e = extent(S.doc.parts.filter((q) => q.id === p.id)); cues.flash(r.k, e.at, e.r); }
       if (r.free) api.toast('Girato così non tocca più niente: prendilo con la mano (0) e appoggialo dove vuoi.');
@@ -811,6 +875,7 @@ export function createWorld(api) {
   function toggleRun() {
     if (running()) api.stopSim();
     else {
+      leaveString();
       while (stepBack()) { /* drop what was half drawn */ }
       if (!S.doc.parts.length) { api.toast('Costruisci qualcosa, poi premi P per provarlo.'); return; }
       outline.visible = frame.visible = patch.visible = false; api.setHover(null); cues.clear(); view.settle(); spun = null;
@@ -825,7 +890,7 @@ export function createWorld(api) {
     api.startSim();
     if (!running()) return false;
     game.start();
-    Object.assign(did, { driven: 0, thrown: 0, lift: 0, dropped: false }); did.motors.clear();
+    Object.assign(did, { driven: 0, thrown: 0, lift: 0, high: 0, dropped: false }); did.motors.clear();
     return true;
   }
   // Once more from the start, without going back to building.
@@ -949,7 +1014,15 @@ export function createWorld(api) {
   const held = (m) => (w.keys.has(m.keys[0]) ? 1 : 0) - (w.keys.has(m.keys[1]) ? 1 : 0);
   // The motor travels at the speed you asked for, evenly, instead of jumping a little every frame.
   function pace(m, rate) { if (rate) S.sim.pace[m.id] = m.kind === 'servo' ? (rate * Math.PI) / 180 : rate / 1000; else delete S.sim.pace[m.id]; }
-  function push(m, d, rate, dt) { pace(m, rate * 1.1); m.set(clamp(m.get() + d * rate * dt * S.speed, m.lo, m.hi)); }
+  // A winch with nothing left to pull stops by itself: what hangs is up, or the machine is all closed.
+  function wind(m, step) {
+    const now = m.get(), top = m.kind === 'winch' && step > 0 ? Math.min(m.hi, S.sim.reach(m.id) + Math.min(step, 4)) : m.hi, to = clamp(now + step, m.lo, Math.max(m.lo, top));
+    const full = m.kind === 'winch' && step > 0 && to < now + step * 0.5;
+    if (full && !m.full) sound('clunk');
+    m.full = full;
+    m.set(to);
+  }
+  function push(m, d, rate, dt) { pace(m, rate * 1.1); wind(m, d * rate * dt * S.speed); }
   function drive(dt) {
     for (const m of motors) {
       if (m.kind === 'magnet') continue; // on and off, see flip
@@ -959,6 +1032,7 @@ export function createWorld(api) {
       if (d) did.motors.add(m.id);
       if (S.seq) api.stopSeq();
       if (m.spin) { m.set(d * (shift() ? 100 : 60)); if (d) snapped.add(m.id); else snapped.delete(m.id); }
+      else if (m.snap && m.kind === 'winch' && d > 0) { pace(m, 0); wind(m, 400 * dt * S.speed); snapped.add(m.id); }
       else if (m.snap) { pace(m, 0); m.set(d ? (d > 0 ? m.hi : m.lo) : clamp(0, m.lo, m.hi)); if (d) snapped.add(m.id); else snapped.delete(m.id); }
       else push(m, d, m.kind === 'servo' ? (shift() ? 620 : 130) : shift() ? 120 : 45, dt);
       if (d) { turned = true; w.motor = motors.indexOf(m); }
@@ -984,15 +1058,15 @@ export function createWorld(api) {
     if (S.seq) api.stopSeq();
     if (m.kind === 'magnet') { flip(m, dir > 0); return; }
     if (dt) push(m, dir, amount * k, dt);
-    else { pace(m, 0); m.set(clamp(m.get() + dir * amount * k, m.lo, m.hi)); }
+    else { pace(m, 0); wind(m, dir * amount * k); }
     turned = true;
     drawMotors();
   }
 
   // ---------------------------------------------------------------- interface
   function setSlot(i) {
-    if (S.stringDraft && ITEMS.get(bar[i])?.tool !== 'string') { S.stringDraft = null; api.toast('Filo lasciato a metà: annullato.'); }
-    if (S.carry) stepBack();
+    if (ITEMS.get(bar[(i + bar.length) % bar.length])?.tool !== 'string') leaveString();
+    if (S.carry || S.nodeDrag) stepBack();
     w.step = null;
     if (w.slot !== HAND) w.last = w.slot;
     w.slot = (i + bar.length) % bar.length;
@@ -1026,7 +1100,7 @@ export function createWorld(api) {
       if (!m) return;
       d.classList.toggle('on', m === motors[w.motor]);
       d.querySelectorAll('kbd').forEach((k) => k.classList.toggle('on', w.keys.has(k.dataset.k)));
-      d.querySelector('span').textContent = m.text();
+      { const el = d.querySelector('span'), full = !!m.full && m.get() > m.lo; el.textContent = full ? 'fine corsa' : m.text(); el.className = full ? 'full' : ''; }
       const z = (v) => ((v - m.lo) / (m.hi - m.lo || 1)) * 100, a = z(clamp(0, m.lo, m.hi)), b = z(m.get());
       Object.assign(d.querySelector('u').style, { left: `${Math.min(a, b)}%`, width: `${Math.max(2, Math.abs(b - a))}%` });
     });
@@ -1052,11 +1126,13 @@ export function createWorld(api) {
       const name = c.kind === 'group' && c.whole ? 'Tutta la macchina' : c.main.name || (c.parts.includes(c.main) ? partLabel(c.main) : 'Puleggia');
       return [name, [['L', 'lascia qui'], ...(c.kind === 'wheel' ? [] : [['R', 'gira'], ['T', 'ribalta'], ['W', c.kind === 'beam' ? 'inclina di poco' : 'ruota di lato'], ['R + mouse', 'giralo come vuoi']]), ['D', 'annulla']]];
     }
+    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
     if (S.draw) return [it.name, [['L', 'finisce qui'], ['Shift', 'angoli più fini'], ['D', 'annulla']]];
-    if (S.stringDraft) { const n = S.stringDraft.anchors.length; return [`${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', 'passa anche di qui'], ['F', 'finisci'], ['D', 'togli l\'ultimo punto']]]; }
+    if (S.stringDraft) { const n = S.stringDraft.anchors.length; return [`${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n ? 'passa anche di qui' : 'comincia da qui'], ...(S.stringDraft.anchors.findLastIndex((a) => a.t !== 'pulley') > 0 ? [['F', 'finisci']] : []), ...(S.stringDraft.anchors.some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', n > 1 ? 'togli l\'ultimo punto' : 'annulla']]]; }
     if (S.rimDraft) return [`Ruota ${WHEELS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.blockDraft) return [it.name, [['L', 'tieni premuto e guarda più in là per allungarlo'], ['D', 'annulla']]];
-    if (w.step) return [it.name, [['L', 'posalo sulla sagoma'], ...(placed < 3 ? [['W A S D', 'cammina'], ['Spazio', 'salta']] : []), ['Z', 'annulla'], ['H', 'chiudi la guida']]];
+    if (w.step) return [it.name, [['L', it.tool === 'string' ? 'legalo sulla pallina azzurra' : 'posalo sulla sagoma'], ...(placed < 3 ? [['W A S D', 'cammina'], ['Spazio', 'salta']] : []), ['Z', 'annulla'], ['H', 'chiudi la guida']]];
+    if (S.strand && aim) { const t = S.strand; return [`${aim.name}, ${t.plus ? 'punto nuovo' : `punto ${t.i + 1}`}`, [['L', t.plus ? 'fallo passare da un\'altra parte' : 'spostalo'], ...(t.plus || t.end ? [] : [['D', 'toglilo']]), ...(t.pulley ? [['R', 'dall\'altra parte']] : []), ['F', 'impostazioni']]]; }
     const part = aim?.coll === 'parts', list = [];
     if (aim?.obj.fixed) return [it.name, it.tool === 'select' ? [] : [['L', it.act]]];
     if (it.tool !== 'select' || aim) list.push(['L', it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : it.rim && S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirla' : it.act]);
@@ -1115,7 +1191,11 @@ export function createWorld(api) {
     root.dataset.state = s;
     $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans'; $('wHelp').hidden = s !== 'help';
     spin = null; cues.clear();
-    if (s !== 'play') { frame.visible = false; if (S.carry) stepBack(); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; useUp(); }
+    { // the settings take one side of the screen: what you were looking at moves to the middle of the rest
+      const { w: W, h: H } = view.size, side = s === 'edit' ? $('wEdit').getBoundingClientRect().width : 0;
+      if (side && side < W * 0.6) view.persp.setViewOffset(W, H, side / 2, 0, W, H); else view.persp.clearViewOffset();
+    }
+    if (s !== 'play') { frame.visible = false; if (S.carry || S.nodeDrag) stepBack(); if (S.strand) api.aimStrand(null); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; useUp(); }
     if (s === 'menu') drawMenu();
   }
   // Right after Esc the browser refuses the mouse for about a second: that is not a real refusal, so ask again.
@@ -1280,7 +1360,7 @@ export function createWorld(api) {
     $('wAgain').hidden = !cur;
   }
   function beginChallenge(c) { game.forget(); api.challenge(c); goHome(); }
-  function take(key, i) { w.step = null; bar[i] = key; save(); w.slot = i; useItem(); holdItem(); drawBar(); drawTip(); sound('pick'); }
+  function take(key, i) { if (ITEMS.get(key).tool !== 'string') leaveString(); w.step = null; bar[i] = key; save(); w.slot = i; useItem(); holdItem(); drawBar(); drawTip(); sound('pick'); }
 
   // ---------------------------------------------------------------- mouse and keyboard
   let dragLook = null;
@@ -1295,14 +1375,22 @@ export function createWorld(api) {
     if (ride.on) return; // both hands on the wheel
     if (b === 0) (isDown ? useDown : useUp)();
     else if (b === 1) { if (isDown) pickItem(); }
-    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (handy()) { press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
+    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: performance.now(), yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
   }
   canvas.addEventListener('pointerdown', (e) => {
+    if (w.on && w.state === 'edit') { // the numbers of a string: drag one to move it, right click takes it away
+      const nd = api.pickNode(e.offsetX, e.offsetY);
+      if (nd && e.button === 2 && !nd.plus) api.removeNode(nd.i);
+      if (nd && e.button === 0) { S.nodeDrag = { sid: S.selected, i: nd.i, plus: nd.plus, x: e.offsetX, y: e.offsetY, moved: false, cand: null }; canvas.setPointerCapture(e.pointerId); }
+      if (nd) return;
+    }
     if (w.on && w.state === 'edit' && e.button === 0) { const hit = lookAt(e.offsetX, e.offsetY); if (hit) api.select(hit.id); else closeEdit(); return; }
     if (!w.on || w.state !== 'play') return;
     if (w.free) { dragLook = { b: e.button, moved: 0 }; canvas.setPointerCapture(e.pointerId); return; }
     if (!document.pointerLockElement) lock();
   });
+  canvas.addEventListener('pointermove', (e) => { if (!w.on || w.state !== 'edit') return; if (S.nodeDrag) api.updateNodeDrag(e.offsetX, e.offsetY); canvas.style.cursor = S.nodeDrag ? 'grabbing' : api.pickNode(e.offsetX, e.offsetY) ? 'grab' : ''; });
+  canvas.addEventListener('pointerup', () => { if (w.on && w.state === 'edit' && S.nodeDrag) api.endNodeDrag(); });
   // mousedown, not pointerdown: a second button pressed while the first is held only shows up here
   canvas.addEventListener('mousedown', (e) => { if (!w.on || w.state !== 'play' || w.free) return; e.preventDefault(); if (document.pointerLockElement) button(e.button, true); });
   document.addEventListener('mouseup', (e) => {
@@ -1324,7 +1412,7 @@ export function createWorld(api) {
     if (ride.on) ride.zoom(d);
     else if (running()) { if (S.drag && press) press.dist = clamp(press.dist - d * 8, 25, 400); else turnMotor(-d, 5); }
     else if (S.carry) turn('roll', d);
-    else if (!S.blockDraft && !S.rimDraft) setSlot(w.slot + d);
+    else if (!S.blockDraft && !S.rimDraft && !S.nodeDrag) setSlot(w.slot + d);
   }, { passive: false });
 
   window.addEventListener('keydown', (e) => {
@@ -1363,12 +1451,12 @@ export function createWorld(api) {
       else if (c === 'KeyT' && !running()) turn('tilt', e.shiftKey ? -1 : 1);
       else if (S.carry && c.startsWith('Arrow')) { turn(c === 'ArrowLeft' || c === 'ArrowRight' ? 'yaw' : 'tilt', c === 'ArrowRight' || c === 'ArrowUp' ? 1 : -1); return; }
       else if ((c === 'KeyF' || c === 'Enter') && S.stringDraft) { const n = count(); api.finishString(); useItem(); if (count() !== n) { afterBuild(n); strung(); } drawTip(); }
-      else if (c === 'KeyF' && !ride.on) openEdit();
-      else if (c === 'KeyG' && !running()) { if (S.carry) dropIt(); else take3d(); }
-      else if (c === 'KeyQ' && !running() && !S.carry) toggleHand();
-      else if (c === 'KeyV' && !running() && !S.carry) take3d({ copy: true });
+      else if (c === 'KeyF' && !ride.on && !S.nodeDrag) openEdit();
+      else if (c === 'KeyG' && !running()) { if (S.nodeDrag) tieNode(); else if (S.carry) dropIt(); else take3d(); }
+      else if (c === 'KeyQ' && !running() && !S.carry && !S.nodeDrag) toggleHand();
+      else if (c === 'KeyV' && !running() && !S.carry && !S.nodeDrag) take3d({ copy: true });
       else if (c === 'KeyZ' && !running()) { if (!stepBack()) undo(); }
-      else if (c === 'KeyK' && !running() && !S.carry) stow();
+      else if (c === 'KeyK' && !running() && !S.carry && !S.nodeDrag) stow();
       else if (c === 'KeyC') goHome();
       else if (c === 'KeyM') { opt.sound = !opt.sound; save(); api.toast(opt.sound ? 'Suoni accesi.' : 'Suoni spenti.'); }
       else if (c === 'KeyH' && guide.open && !(running() && game.now)) { closeGuide(); api.toast('Guida chiusa. La ritrovi nel menu, in "Costruisci con me".'); }
@@ -1397,7 +1485,7 @@ export function createWorld(api) {
     setState('plans'); unlock();
     const el = $('wPlanCards');
     el.innerHTML = '';
-    const pic = pictures(view, PLANS.map((p) => ({ key: 'guida:' + p.id, parts: p.parts.filter((q) => q.toy !== 'crate') })));
+    const pic = pictures(view, PLANS.map((p) => { const { doc } = planDoc(p); return { key: 'guida:' + p.id, parts: doc.parts.filter((q) => q.toy !== 'crate' || doc.strings.length), pulleys: doc.pulleys, winches: doc.winches, ropes: doc.strings.map((s) => stringRoute(doc, s.anchors)).filter(Boolean) }; }));
     for (const p of PLANS) {
       const b = document.createElement('button');
       b.dataset.id = p.id;
@@ -1484,6 +1572,7 @@ export function createWorld(api) {
       ghostT = now;
       showAim();
       if (running()) { if (S.drag && press) { S.drag.target.copy(view.camera.position).addScaledVector(aimVec(), press.dist).multiplyScalar(0.001); if (S.drag.target.z < FLOOR.z / 1000) S.drag.target.z = FLOOR.z / 1000; } }
+      else if (S.nodeDrag) { /* showAim has done it */ }
       else if (S.carry) api.carry.update(cx(), cy());
       else if (S.rimDraft) { if (press && now - press.t > 160) api.pullRim(rimSteps()); }
       else if (S.blockDraft) { if (press && now - press.t > 160) api.dragBlock(cx(), cy()); }

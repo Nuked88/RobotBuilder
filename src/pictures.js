@@ -4,7 +4,7 @@ import { docBounds, partPose } from './model.js';
 import { mirror } from './look.js';
 
 const cache = new Map();
-// sets: [{key, parts, zone}]. Returns a map key -> picture. Each is drawn once and remembered.
+// sets: [{key, parts, zone, pulleys, winches, ropes}], ropes being points in mm. Returns a map key -> picture. Each is drawn once and remembered.
 export function pictures(view, sets, w = 240, h = 160) {
   const todo = sets.filter((s) => !cache.has(s.key));
   if (todo.length) {
@@ -14,14 +14,16 @@ export function pictures(view, sets, w = 240, h = 160) {
     sun.position.set(-2, -3, 4); sky.position.set(0, 0, 1);
     sc.add(sun, sky); sc.environment = mirror(r); sc.environmentIntensity = 0.4;
     cam.up.set(0, 0, 1); cam.position.set(-0.8, -1, 0.75); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
-    for (let { key, parts, zone } of todo) {
+    for (let { key, parts, zone, pulleys = [], winches = [], ropes = [] } of todo) {
       const g = new THREE.Group();
       for (const p of parts) {
         const m = view.partMesh(p);
         view.placePart(m.g, p); g.add(m.g);
         if (m.horn) { const q = partPose(p); m.horn.position.set(...q.pos); m.horn.quaternion.set(q.quat[1], q.quat[2], q.quat[3], q.quat[0]); g.add(m.horn); }
       }
-      const all = docBounds({ parts, pulleys: [], winches: [] });
+      for (const [list, kind] of [[pulleys, 'pulley'], [winches, 'winch']]) for (const it of list) { const m = view.wheelMesh({ id: -1, r: it.r }, kind); view.placeWheel(m, it); g.add(m); }
+      for (const pts of ropes) g.add(view.ropeMesh(pts, 1.1, new THREE.MeshStandardMaterial({ color: '#e0531f', roughness: 0.7 })));
+      const all = docBounds({ parts, pulleys, winches });
       // a line to reach is as wide as you like: here only the bit above the thing to lift
       if (zone?.line) zone = { min: [all.min[0] - 14, all.min[1] - 14, zone.min[2]], max: [all.max[0] + 14, all.max[1] + 14, zone.max[2]] };
       if (zone?.min) {

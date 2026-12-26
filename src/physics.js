@@ -9,6 +9,61 @@ export async function initPhysics() {
   return mj;
 }
 
+function tendonLine(data, t) {
+  const adr = data.ten_wrapadr[t], num = data.ten_wrapnum[t];
+  const xp = data.wrap_xpos, obj = data.wrap_obj;
+  const pts = [];
+  pts.wraps = []; // index of the middle of each arc around a pulley
+  pts.geoms = new Set(); // and which pulleys those are
+  for (let k = 0; k < num; k++) {
+    const i = adr + k;
+    const p = [xp[3 * i], xp[3 * i + 1], xp[3 * i + 2]];
+    const o = obj[i];
+    if (o >= 0 && k > 0 && obj[i - 1] === o) {
+      pts.geoms.add(o);
+      // second tangent point on a pulley: draw the arc around its axis
+      const g = o, X = data.geom_xmat;
+      const c = [data.geom_xpos[3 * g], data.geom_xpos[3 * g + 1], data.geom_xpos[3 * g + 2]];
+      const ax = [X[9 * g + 2], X[9 * g + 5], X[9 * g + 8]];
+      const a = pts[pts.length - 1];
+      const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+      const ra = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], rp = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+      const ha = dot(ra, ax), hp = dot(rp, ax);
+      const e1 = [ra[0] - ha * ax[0], ra[1] - ha * ax[1], ra[2] - ha * ax[2]];
+      const r = Math.hypot(...e1) || 1e-9;
+      e1[0] /= r; e1[1] /= r; e1[2] /= r;
+      const e2 = [ax[1] * e1[2] - ax[2] * e1[1], ax[2] * e1[0] - ax[0] * e1[2], ax[0] * e1[1] - ax[1] * e1[0]];
+      const d = Math.atan2(dot(rp, e2), dot(rp, e1)); // signed angle from a to p, the short way round
+      const steps = Math.max(2, Math.ceil(Math.abs(d) / 0.2));
+      for (let s = 1; s < steps; s++) {
+        const ang = (d * s) / steps, h = ha + ((hp - ha) * s) / steps, cs = Math.cos(ang) * r, sn = Math.sin(ang) * r;
+        pts.push([c[0] + cs * e1[0] + sn * e2[0] + h * ax[0], c[1] + cs * e1[1] + sn * e2[1] + h * ax[1], c[2] + cs * e1[2] + sn * e2[2] + h * ax[2]]);
+        if (s === Math.floor(steps / 2)) pts.wraps.push(pts.length - 1);
+      }
+    }
+    pts.push(p);
+  }
+  return pts;
+}
+
+// Where a string through these anchors really runs in the design, before there is one: points in mm,
+// and in `on` the pulleys it leans on. Only the pieces it touches are compiled, so it is quick.
+export function stringRoute(doc, anchors, kind = 'string') {
+  if (!mj || anchors.length < 2) return null;
+  const has = (k) => new Set(anchors.map((a) => a[k])), parts = has('part'), ids = has('id');
+  const small = { ...doc, parts: doc.parts.filter((p) => parts.has(p.id)), pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors }] };
+  let m = null, d = null;
+  try {
+    const { xml, meta } = buildMJCF(small);
+    if (!meta.strings[0]) return null;
+    m = mj.MjModel.from_xml_string(xml); d = new mj.MjData(m);
+    mj.mj_forward(m, d);
+    const line = tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), out = line.map((p) => p.map((v) => v * 1000));
+    out.on = new Set(small.pulleys.filter((w) => line.geoms.has(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
+    return out;
+  } catch { return null; } finally { d?.delete(); m?.delete(); }
+}
+
 export class Sim {
   constructor(doc) {
     this.doc = doc;
@@ -55,6 +110,7 @@ export class Sim {
       catches: list.map((c) => ({ toy: c.toy, eq: id('mjOBJ_EQUALITY', c.name), body: this.bodyId[c.toy], held: false, f: null })),
     })).filter((m) => m.catches.length);
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
+    this.gentle(doc);
     this.time = 0;
     this.frozen = new Map(); // part id -> joints kept where they are
     this.stir = new Set(); // bodies let go of: at rest they may be asleep (see the sleep flag in mjcf.js), and must notice
@@ -63,6 +119,44 @@ export class Sim {
     this.snaps = new Set(); // ids of strings seen jumping round a pulley
     this.setControls({}, true);
     mj.mj_forward(this.model, this.data);
+  }
+
+  // A winch pulls a mechanism with all it has. Something loose (a crate on a hook, or its own machine
+  // along the ground) gets little more than its weight, so that jammed under a beam it stays there
+  // instead of being squeezed until it flies off, and what hangs soon stops swinging.
+  gentle(doc) {
+    const M = this.model, g = 9.81, kp = (a) => M.actuator_gainprm[(M.actuator_gainprm.length / M.nu) * a];
+    const body = (a) => (a.part !== undefined ? this.bodyId[a.part] : a.t === 'winch' ? this.bodyId[this.meta.winches[a.id]?.node] : 0) || 0;
+    const root = (b) => M.body_rootid[b], free = (b) => b > 0 && M.jnt_type[M.body_jntadr[b]] === mj.mjtJoint.mjJNT_FREE.value;
+    const busy = new Set([...Object.values(this.servoDof).map((d) => root(M.dof_bodyid[d])), ...doc.winches.map((w) => root(body({ t: 'winch', id: w.id })))]);
+    this.reels = [];
+    for (const [sid, a] of Object.entries(this.actId)) {
+      const list = doc.strings.find((s) => String(s.id) === sid).anchors, info = this.meta.strings[sid], first = list[0].t === 'winch';
+      const ends = [list[0], list[list.length - 1]].map((e) => root(body(e))), tied = ends[first ? 1 : 0], loose = ends[0] !== ends[1] && ends.some(free);
+      let cap = -M.actuator_forcerange[2 * a];
+      if (loose) {
+        for (const b of ends) if (free(b)) cap = Math.min(cap, Math.max(0.25, 2 * g * M.body_subtreemass[b]));
+        M.actuator_forcerange[2 * a] = -cap;
+        if (free(tied) && !busy.has(tied)) {
+          const d = M.jnt_dofadr[M.body_jntadr[tied]];
+          for (let k = 0; k < 3; k++) { M.dof_damping[d + k] = M.body_subtreemass[tied] / 0.5; M.dof_damping[d + 3 + k] = M.body_inertia[3 * tied + k] / 0.25; }
+        }
+      }
+      this.reels.push({ sid, a, t: this.tendonId[sid], winch: String(info.winch), wind: info.wind, give: cap / kp(a), first, stop: loose ? 0.014 : 0 });
+    }
+  }
+  // How far a winch can have turned with its strings as they are now (mm). Beyond this it would only
+  // pull harder on something that does not move, or bring what hangs right up to the last pulley.
+  reach(winchId) {
+    let mm = Infinity;
+    for (const r of this.reels) if (r.winch === String(winchId) && r.wind > 0) mm = Math.min(mm, ((this.lengths[r.sid] ?? 0) - this.data.ten_length[r.t] + Math.min(r.give, this.left(r))) * 1000);
+    return mm;
+  }
+  // What hangs from it, how far it still is from the last pulley (m). Infinity if nothing hangs.
+  left(r) {
+    if (!r.stop) return Infinity;
+    const D = this.data, x = D.wrap_xpos, n = D.ten_wrapnum[r.t], i = D.ten_wrapadr[r.t] + (r.first ? n - 1 : 0), j = i + (r.first ? -1 : 1);
+    return Math.hypot(x[3 * i] - x[3 * j], x[3 * i + 1] - x[3 * j + 1], x[3 * i + 2] - x[3 * j + 2]) - r.stop;
   }
 
   // controls: { winch: {winchId: mm the drum has turned}, servo: {id: deg} }
@@ -151,6 +245,7 @@ export class Sim {
         ctrl[a] += go;
         if (reel.has(a)) this.travel += Math.abs(go) / 0.008;
       }
+      for (const r of this.reels) if (r.stop && this.left(r) < 0) ctrl[r.a] = Math.max(ctrl[r.a], L[r.t] - r.give / 2); // up there: hold it, no more
       const before = tids.map(([, t]) => L[t]);
       if (this.stir.size) { // the least touch wakes them
         const X = this.data.xfrc_applied, was = [...this.stir].map((b) => [6 * b + 2, X[6 * b + 2]]);
@@ -177,39 +272,7 @@ export class Sim {
   // Polyline of a string's current path (m), wrapping arcs included.
   tendonPath(sid) {
     const t = this.tendonId[sid];
-    if (t === undefined || t < 0) return null;
-    const adr = this.data.ten_wrapadr[t], num = this.data.ten_wrapnum[t];
-    const xp = this.data.wrap_xpos, obj = this.data.wrap_obj;
-    const pts = [];
-    pts.wraps = []; // index of the middle of each arc around a pulley
-    for (let k = 0; k < num; k++) {
-      const i = adr + k;
-      const p = [xp[3 * i], xp[3 * i + 1], xp[3 * i + 2]];
-      const o = obj[i];
-      if (o >= 0 && k > 0 && obj[i - 1] === o) {
-        // second tangent point on a pulley: draw the arc around its axis
-        const g = o, X = this.data.geom_xmat;
-        const c = [this.data.geom_xpos[3 * g], this.data.geom_xpos[3 * g + 1], this.data.geom_xpos[3 * g + 2]];
-        const ax = [X[9 * g + 2], X[9 * g + 5], X[9 * g + 8]];
-        const a = pts[pts.length - 1];
-        const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-        const ra = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], rp = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-        const ha = dot(ra, ax), hp = dot(rp, ax);
-        const e1 = [ra[0] - ha * ax[0], ra[1] - ha * ax[1], ra[2] - ha * ax[2]];
-        const r = Math.hypot(...e1) || 1e-9;
-        e1[0] /= r; e1[1] /= r; e1[2] /= r;
-        const e2 = [ax[1] * e1[2] - ax[2] * e1[1], ax[2] * e1[0] - ax[0] * e1[2], ax[0] * e1[1] - ax[1] * e1[0]];
-        const d = Math.atan2(dot(rp, e2), dot(rp, e1)); // signed angle from a to p, the short way round
-        const steps = Math.max(2, Math.ceil(Math.abs(d) / 0.2));
-        for (let s = 1; s < steps; s++) {
-          const ang = (d * s) / steps, h = ha + ((hp - ha) * s) / steps, cs = Math.cos(ang) * r, sn = Math.sin(ang) * r;
-          pts.push([c[0] + cs * e1[0] + sn * e2[0] + h * ax[0], c[1] + cs * e1[1] + sn * e2[1] + h * ax[1], c[2] + cs * e1[2] + sn * e2[2] + h * ax[2]]);
-          if (s === Math.floor(steps / 2)) pts.wraps.push(pts.length - 1);
-        }
-      }
-      pts.push(p);
-    }
-    return pts;
+    return t === undefined || t < 0 ? null : tendonLine(this.data, t);
   }
 
   // Tension in newtons (>= 0).

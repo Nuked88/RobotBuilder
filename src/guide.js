@@ -2,13 +2,18 @@
 // faint around it. One click puts it there. What has been built is read from the design itself,
 // so undo, breaking a piece or coming back tomorrow all just work.
 import { THREE } from './scene.js';
-import { FLOOR, P, fam, isBeam, isServo, holeWorld, solidBox, docBounds, shiftItem, pinMembers, glueLinks } from './model.js';
-import { PLANS, SOLUTIONS } from './plans.js';
+import { FLOOR, P, fam, isBeam, isServo, holeWorld, solidBox, docBounds, shiftItem, pinMembers, glueLinks, anchorPos } from './model.js';
+import { PLANS, SOLUTIONS, listOf, tied } from './plans.js';
+import { stringRoute } from './physics.js';
 import { challengeById } from './challenges.js';
 
 const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.6;
 const turnOf = (a) => (((a || 0) % 360) + 360) % 360;
+// Everything but the strings, in a box.
+const boundsOf = (items) => docBounds({ parts: items.filter((p) => !p.coll), pulleys: items.filter((p) => p.coll === 'pulleys'), winches: items.filter((p) => p.coll === 'winches') });
 function same(a, b) {
+  if (a.anchors) return a.kind === b.kind && a.anchors.length === b.anchors.length && a.anchors.every((x, i) => (x.id ?? x.part) !== undefined && (x.id ?? x.part) === (b.anchors[i].id ?? b.anchors[i].part));
+  if (a.coll) return fam(a) === fam(b) && near(a.x, b.x) && near(a.z, b.z) && a.layer === b.layer && (a.coll === 'winches' || a.r === b.r);
   if (a.type !== b.type) return false;
   if (a.c) return !!b.c && a.c.every((v, k) => near(v, b.c[k])) && a.s.every((v, k) => v === b.s[k]) && !!a.wheel === !!b.wheel && a.toy === b.toy && !!a.magnet === !!b.magnet && !!a.ramp === !!b.ramp;
   return fam(a) === fam(b) && near(a.x, b.x) && near(a.z, b.z) && near(a.layer, b.layer) && near(turnOf(a.angle), turnOf(b.angle)) && a.holes === b.holes && a.model === b.model && (a.dir || 1) === (b.dir || 1);
@@ -20,7 +25,7 @@ const planOf = (id) => {
   return s ? { id, name: 'Una soluzione', ...s, then: [] } : null;
 };
 // What to hold in your hand to place a piece.
-export const itemFor = (p) => (p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.ramp ? 'ramp' : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
+export const itemFor = (p) => (p.coll === 'winches' ? 'winch' : p.coll === 'pulleys' ? 'pulley:' + p.r : p.coll === 'strings' ? p.kind : p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.ramp ? 'ramp' : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
 
 export function createGuide({ S, view, pushUndo, commit }) {
   const root = new THREE.Group(), cache = { key: '', doc: null };
@@ -31,6 +36,8 @@ export function createGuide({ S, view, pushUndo, commit }) {
   const marker = new THREE.Mesh(new THREE.ConeGeometry(4.2, 8, 4), new THREE.MeshBasicMaterial({ color: 0xffd24a, depthTest: false, transparent: true }));
   marker.rotation.x = -Math.PI / 2; marker.renderOrder = 22; marker.raycast = () => {};
   let ghosts = null;
+  // a string is tied one point at a time: how many of its points are done
+  let knots = 0, knotsFor = -1;
   const guide = {
     root,
     get plan() { return planOf(S.doc.settings?.guide?.id); },
@@ -39,16 +46,18 @@ export function createGuide({ S, view, pushUndo, commit }) {
     state() {
       const g = S.doc.settings?.guide, plan = guide.plan;
       if (!plan) return null;
-      const parts = plan.parts.map(({ note, ...p }) => { const o = JSON.parse(JSON.stringify(p)); shiftItem(o, g.at || [0, 0, 0]); return o; });
-      const have = parts.map((p) => S.doc.parts.find((q) => same(p, q)) || null);
-      const i = g.built ? -1 : have.indexOf(null);
-      return { plan, parts, have, i, total: parts.length, next: i < 0 ? null : parts[i], note: i < 0 ? '' : [...plan.parts.slice(0, i + 1)].reverse().find((p) => p.note)?.note || '' };
+      const parts = plan.parts.map(({ note, ...p }) => { const o = JSON.parse(JSON.stringify(p)); if (!o.anchors) shiftItem(o, g.at || [0, 0, 0]); return o; });
+      const have = [];
+      for (const p of parts) { if (p.anchors) p.anchors = tied(p.anchors, have.map((q) => q?.id)); have.push(S.doc[listOf(p)].find((q) => same(p, q)) || null); }
+      const i = g.built ? -1 : have.indexOf(null), next = i < 0 ? null : parts[i];
+      if (knotsFor !== i || !next?.anchors) { knots = 0; knotsFor = i; }
+      return { plan, parts, have, i, total: parts.length, next, knots, note: next?.anchors ? plan.parts[i].anchors[knots].note : i < 0 ? '' : [...plan.parts.slice(0, i + 1)].reverse().find((p) => p.note)?.note || '' };
     },
     begin(id, at = [0, 0, 0]) { (S.doc.settings ||= {}).guide = { id, at }; cache.key = ''; },
     end() { if (S.doc.settings) delete S.doc.settings.guide; cache.key = ''; root.clear(); ghosts = null; },
     // A clear spot for a machine, the nearest to (x, y). Null if the meadow is full.
     spot(id, x, y) {
-      const b = docBounds({ parts: planOf(id).parts, pulleys: [], winches: [] }), taken = S.doc.parts.map((p) => docBounds({ parts: [p], pulleys: [], winches: [] }));
+      const b = boundsOf(planOf(id).parts), taken = S.doc.parts.map((p) => docBounds({ parts: [p], pulleys: [], winches: [] }));
       const mid = [0, 1].map((k) => (b.min[k] + b.max[k]) / 2);
       let best = null;
       for (let dx = -400; dx <= 400; dx += P * 4) for (let dy = -560; dy <= 240; dy += P * 4) {
@@ -65,13 +74,23 @@ export function createGuide({ S, view, pushUndo, commit }) {
     bounds(all = false) {
       const s = guide.state();
       if (!s || (!all && !s.next)) return null;
-      return docBounds({ parts: all ? s.parts : [s.next], pulleys: [], winches: [] });
+      if (!all && s.next.anchors) { const p = anchorPos(S.doc, s.next.anchors[knots]), at = [p.x, p.y, p.z]; return { min: at.map((v) => v - 7), max: at.map((v) => v + 7) }; }
+      return boundsOf(all ? s.parts : [s.next]);
     },
     // Put the next piece where it goes. Returns {part, moved, last}; moved: something of yours was in the way.
     place() {
       const s = guide.state();
       if (!s?.next) return null;
+      const at = ghosts?.at || [0, 0, 0];
+      if (s.next.anchors && knots < s.next.anchors.length - 1) { knots++; return { knot: knots, at, i: s.i, total: s.total }; }
       pushUndo();
+      if (s.next.coll) {
+        const { coll, ...it } = s.next, o = { id: S.doc.nextId++, ...it }, last = !s.have.some((q, k) => !q && k !== s.i);
+        S.doc[coll].push(o); knots = 0;
+        if (last) S.doc.settings.guide.built = true;
+        commit();
+        return { part: o, at, last, i: s.i, total: s.total };
+      }
       const doc = S.doc, p = s.next, cells = (o) => (isBeam(o) ? Array.from({ length: o.holes }, (_, i) => { const w = holeWorld(o, i); return { min: [w.x - 3, w.y - 3, w.z - 3], max: [w.x + 3, w.y + 3, w.z + 3] }; }) : [solidBox(o)]);
       const mine = cells(p), clash = (o) => cells(o).some((a) => mine.some((b) => a.min.every((v, k) => v < b.max[k] - 0.7 && a.max[k] > b.min[k] + 0.7)));
       const before = doc.parts.length;
@@ -92,33 +111,44 @@ export function createGuide({ S, view, pushUndo, commit }) {
       const last = !s.have.includes(null);
       if (last) doc.settings.guide.built = true;
       commit();
-      return { part: o, moved, last, i: s.i, total: s.total };
+      return { part: o, at, moved, last, i: s.i, total: s.total };
+    },
+    // The last point tied comes loose. True if there was one.
+    untie() { if (!knots) return false; knots--; return true; },
+    // The string being tied: its points so far, then on to where you look. Null if there is none.
+    rope() {
+      const s = knots && guide.state();
+      if (!s?.next?.anchors || !ghosts) return null;
+      const cam = view.camera, aim = cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(cam.position.distanceTo(new THREE.Vector3(...ghosts.at))).add(cam.position);
+      const list = [...s.next.anchors.slice(0, knots), { t: 'world', p: [aim.x, aim.y, aim.z] }];
+      return stringRoute(S.doc, list, s.next.kind);
     },
     tick(t, visible) {
       const s = visible ? guide.state() : null;
       root.visible = !!s?.next;
       if (!s?.next) return s;
-      const key = JSON.stringify([s.plan.id, S.doc.settings.guide.at, s.have.map((p) => !!p)]);
+      const key = JSON.stringify([s.plan.id, S.doc.settings.guide.at, s.have.map((p) => !!p), knots]);
       if (key !== cache.key) {
         cache.key = key;
         root.clear(); root.add(marker);
         s.parts.forEach((p, k) => {
-          if (s.have[k]) return;
-          const { g, horn } = view.partMesh(p), cur = k === s.i;
+          const cur = k === s.i;
+          if (s.have[k] || (p.anchors && !cur)) return; // a string shows when its turn comes
+          const { g, horn } = p.anchors ? { g: knotMesh(p) } : p.coll ? { g: view.wheelMesh({ id: -1, r: p.r }, p.coll === 'winches' ? 'winch' : 'pulley') } : view.partMesh(p);
           if (horn) g.add(horn);
           g.traverse((m) => {
             m.raycast = () => {};
             if (m.isMesh) { m.material = cur ? now : later; m.castShadow = false; m.renderOrder = cur ? 19 : 5; if (m.userData.flat) m.visible = false; }
-            else if (m.isLine) m.visible = false;
+            else if (m.isLine && !m.userData.keep) m.visible = false;
           });
-          if (cur) { // white edges, seen through whatever is in front
+          if (cur && !p.anchors) { // white edges, seen through whatever is in front
             const own = []; g.traverse((m) => { if (m.isMesh && m.visible) own.push(m); });
             for (const m of own) { const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 30), line); e.raycast = () => {}; e.renderOrder = 21; m.add(e); }
           }
-          view.placePart(g, p);
+          if (p.coll) { if (!p.anchors) view.placeWheel(g, p); } else view.placePart(g, p);
           root.add(g);
         });
-        const b = docBounds({ parts: [s.next], pulleys: [], winches: [] });
+        const b = guide.bounds();
         ghosts = { at: b.min.map((v, k) => (v + b.max[k]) / 2), top: b.max[2], r: Math.hypot(...b.max.map((v, k) => v - b.min[k])) / 2 };
       }
       const w = 0.5 + 0.5 * Math.sin(t * 0.006);
@@ -128,5 +158,13 @@ export function createGuide({ S, view, pushUndo, commit }) {
     },
     get target() { return root.visible ? ghosts : null; },
   };
+  // The rest of the string, and a ball on the point to click.
+  function knotMesh(p) {
+    const pts = stringRoute(S.doc, p.anchors, p.kind) || p.anchors.map((a) => anchorPos(S.doc, a)).map((q) => [q.x, q.y, q.z]);
+    const g = view.ropeMesh(pts, 0.7, now), q = anchorPos(S.doc, p.anchors[knots]), ball = new THREE.Mesh(new THREE.SphereGeometry(4.6, 20, 14), now);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(5, 0), 1), line); edge.raycast = () => {}; edge.renderOrder = 21; ball.add(edge); edge.userData.keep = true;
+    ball.position.set(q.x, q.y, q.z); g.add(ball);
+    return g;
+  }
   return guide;
 }

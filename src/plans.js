@@ -1,7 +1,7 @@
 // Machines to build together, one piece at a time: a hologram shows what comes next and where.
 // {1+} in a text is the key that moves the first motor forward, {1-} back.
 // Each plan lists its pieces in building order; pins and glue join in as soon as both ends exist.
-import { wheelAt, magnetPart, toyPart } from './model.js';
+import { emptyDoc, wheelAt, magnetPart, toyPart } from './model.js';
 
 const block = (c, s, color) => ({ type: 'block', c, s, color });
 const beam = (o) => ({ type: 'beam', color: '#d8342c', ...o });
@@ -9,6 +9,20 @@ const servo = (o) => ({ type: 'servo', model: 'SG90', angle: 0, ...o });
 const weld = (n, x, z, lo) => ({ n, x, z, lo, hi: lo + 1, type: 'weld' });
 const V = (o) => ({ n: 'z', ...o }); // shaft or holes facing up
 const say = (o, note) => ({ ...o, note });
+// Things that are not parts say which list they live in. The points of a string name the pieces of the
+// plan by their place in it (`of`), and each has its own note: you tie them one click at a time.
+const winch = (o) => ({ coll: 'winches', r: 8, fmax: 10, ...o });
+const pulley = (o) => ({ coll: 'pulleys', r: 6, ...o });
+export const listOf = (p) => p.coll || 'parts';
+export const tied = (anchors, ids) => anchors.map(({ of, note, ...a }) => ({ ...a, [a.t === 'winch' || a.t === 'pulley' ? 'id' : 'part']: ids[of] }));
+// The machine all built, as a design of its own. ids: what each piece of the plan became.
+export function planDoc(plan) {
+  const doc = emptyDoc(), ids = [];
+  for (const { note, coll, ...p } of plan.parts) { ids.push(doc.nextId); doc[coll || 'parts'].push({ id: doc.nextId++, ...p, ...(p.anchors ? { anchors: tied(p.anchors, ids) } : {}) }); }
+  for (const p of plan.pins || []) doc.pins.push({ id: doc.nextId++, ...p });
+  for (const [a, b] of plan.glue || []) doc.glue.push([ids[a], ids[b]]);
+  return { doc, ids };
+}
 
 // A little car with four driven wheels, its nose towards +y. (x, y): where its middle goes.
 export function car(x = 0, y = 0) {
@@ -79,6 +93,32 @@ export const PLANS = [
       ['{1+} e {1-} girano la torretta, {2+} e {2-} muovono il braccio', (c) => c.moved >= 2],
     ],
     after: 'Con una pinza in punta diventa un braccio vero. La sfida "Sul tavolo" chiede proprio questo.',
+  },
+  {
+    id: 'filo', name: 'Gru a filo', sub: 'Un verricello, una puleggia e un filo: alzi una cassa e la sposti', level: 'Per imparare i fili',
+    parts: [
+      say(block([-24, -56, 8], [7, 5, 1], '#2b2f36'), 'Una base larga, così non si ribalta.'),
+      say(servo(V({ model: 'MG996R', x: 8, z: -40, layer: 7, angle: 180 })), 'Il servo grande, che farà girare la gru.'),
+      say(block([0, -48, 56], [3, 3, 7], '#f2b51c'), 'La torre, appoggiata sul suo albero.'),
+      say(block([0, -48, 112], [12, 3, 1], '#f2b51c'), 'Il braccio, che arriva sopra la cassa.'),
+      say(winch({ x: 8, z: 72, layer: 7 }), 'Il verricello: un motore che avvolge un filo.'),
+      say(pulley({ x: 80, z: 112, layer: 7 }), 'Una puleggia in punta: lì il filo gira e scende.'),
+      say(toyPart('crate', [80, -64, 8]), 'La cassa da alzare, proprio sotto la puleggia.'),
+      {
+        coll: 'strings', kind: 'string', anchors: [
+          { t: 'winch', of: 4, note: 'E ora il filo, tre clic. Il primo sul verricello: è lui che lo tira.' },
+          { t: 'pulley', of: 5, sx: 0, sz: 1, note: 'Il secondo sulla puleggia: il filo ci gira attorno.' },
+          { t: 'pt', of: 6, p: [8, 8, 20], note: 'Il terzo sulla cassa, e il filo è teso.' },
+        ],
+      },
+    ],
+    then: [
+      ['Premi P per provarla', (c) => c.running],
+      ['Tieni premuto {2+}: il verricello avvolge il filo e la cassa sale', (c) => c.up > 40],
+      ['Ora {1+} gira la gru, con la cassa appesa', (c) => c.up > 40 && c.away > 60],
+      ['{2-} la fa scendere: posala a terra', (c) => c.landed],
+    ],
+    after: 'Con la mano (0) i punti del filo si spostano: aggiungi una seconda puleggia e fallo passare anche da lì.',
   },
   {
     id: 'gru', name: 'Gru con la calamita', sub: 'La guidi, prendi una cassa, la porti dove vuoi', level: 'La più divertente',

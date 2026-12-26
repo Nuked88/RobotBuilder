@@ -750,6 +750,19 @@ export class View {
     return { g, mat };
   }
 
+  placeWheel(g, item) { const p = wheelWorld(item); g.position.set(p.x, p.y, p.z); setQuat(g, famQuat(fam(item), 0, item.dir || 1)); }
+  // A string as something solid, for holograms and pictures.
+  ropeMesh(pts, r, mat) {
+    const g = new THREE.Group(), up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = new THREE.Vector3(...pts[i]), d = new THREE.Vector3(...pts[i + 1]).sub(a), L = d.length();
+      if (L < 0.01) continue;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 8), mat);
+      m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.divideScalar(L));
+      g.add(m);
+    }
+    return g;
+  }
   makeWheel(item, kind) {
     const g = this.wheelMesh(item, kind);
     setQuat(g, famQuat(fam(item), 0, item.dir || 1));
@@ -838,8 +851,35 @@ export class View {
       xray.material.linewidth = Math.max(1.5, style.width * 0.6);
       line.userData.pts = pts;
       this.updateMarks(s, line, pts, style.color, T, sim);
+      line.visible = this.muted !== s.id;
+      if (!line.visible) for (const o of [xray, ...['marks', 'arrow', 'dots', 'slide'].map((k) => line.userData[k])]) if (o) o.visible = false;
     }
     for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+  }
+
+  // The way a string is about to run, before you click: `pts` in mm, drawn like a real one. With
+  // `loose` its last stretch is only following you. null takes it away.
+  showRoute(pts, color, loose = false) {
+    const make = () => [[3.8, 1, true], [2.2, 0.55, false]].map(([linewidth, opacity, depthTest]) => {
+      const l = new Line2(new LineGeometry(), new LineMaterial({ linewidth, worldUnits: false, dashSize: 3, gapSize: 2.5, transparent: true, opacity, depthTest, depthWrite: false }));
+      l.material.resolution.set(this.size.w, this.size.h);
+      l.renderOrder = 12; l.frustumCulled = false; l.raycast = () => {};
+      this.overlay.add(l);
+      return l;
+    });
+    this.routes ||= [make(), make()];
+    const cut = loose ? (pts?.length || 0) - 1 : pts?.length || 0;
+    [pts?.slice(0, cut), loose ? pts?.slice(cut - 1) : null].forEach((list, k) => {
+      for (const l of this.routes[k]) {
+        l.visible = !!list && list.length > 1;
+        if (!l.visible) continue;
+        if (l.geometry.attributes.instanceStart?.count !== list.length - 1) { l.geometry.dispose(); l.geometry = new LineGeometry(); }
+        l.geometry.setPositions(list.flat());
+        l.material.color.set(color);
+        l.material.resolution.set(this.size.w, this.size.h);
+        if (k) { l.computeLineDistances(); if (!l.material.dashed) { l.material.dashed = true; l.material.needsUpdate = true; } }
+      }
+    });
   }
 
   // Direction marks: small arrowheads fixed on the string material, every few millimetres from the end
@@ -1088,19 +1128,22 @@ export class View {
     return { ray: rc.ray, distance: h.distance, point: h.point, normal, id: h.object.userData.id, kind: h.object.userData.kind, surface: h.object.userData.surface };
   }
 
-  pickObject(sx, sy) {
+  // deep: a string counts also where it runs inside the groove of its own pulley.
+  pickObject(sx, sy, deep = false) {
     const rc = this.ray(sx, sy);
     const hits = rc.intersectObjects([this.world], true).filter((h) => h.object.userData?.id !== undefined && !this.skip?.has(h.object.userData.id) && shown(h.object));
     // strings: screen distance to segments
     let best = null;
     for (const [id, line] of this.stringLines) {
+      if (id === this.muted) continue;
       const pts = line.userData.pts || [];
       if (this.fp) { // up close: a string is hit when the ray passes near it and nothing is in front
-        const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3(), front = hits[0]?.object.userData.id;
+        const hide = deep && front !== undefined && this.doc.strings.some((s) => s.id === id && s.anchors.some((x) => x.id === front)) ? 9 : 1.5;
         for (let i = 0; i + 1 < pts.length; i++) {
           const d2 = rc.ray.distanceSqToSegment(a.set(...pts[i]), b.set(...pts[i + 1]), q);
           const dist = q.distanceTo(rc.ray.origin);
-          if (d2 < 1.6 ** 2 + (dist * 0.006) ** 2 && dist < (hits[0]?.distance ?? Infinity) + 1.5 && (!best || d2 < best.d)) best = { d: d2, id, point: q.clone() };
+          if (d2 < 1.6 ** 2 + (dist * 0.006) ** 2 && dist < (hits[0]?.distance ?? Infinity) + hide && (!best || d2 < best.d)) best = { d: d2, id, point: q.clone() };
         }
         continue;
       }

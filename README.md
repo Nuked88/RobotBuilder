@@ -28,10 +28,13 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | F | Impostazioni del pezzo che guardi, di fianco alla scena: misure, colore, peso, modello, limiti dei perni, fili |
 | Z | Annulla |
 | F mentre tiri un filo | Finisce il filo |
+| Mano (0) su un filo | Il sinistro prende il punto più vicino, o ne crea uno nuovo lì, e un altro clic lo lega dove guardi. Il destro lo toglie, R passa dall'altra parte di una puleggia |
 | P | Prova la macchina, e di nuovo P per tornare a costruire |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
 
 Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo partono da qualsiasi faccia, anche dal fianco di una trave. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
+
+**Fili.** Con il Filo clicchi i punti in ordine e finisci con F, o cambiando attrezzo. Prima di ogni clic vedi il percorso che farà davvero, archi sulle pulegge compresi, e attorno a una puleggia si dispone da solo dal lato in cui si appoggia (non sui giunti, dove il lato decide il verso in cui piegano). Se passa dentro un pezzo solido c'è scritto. Con un punto solo il filo ti aspetta finché non riprendi l'attrezzo. Nelle impostazioni (F) i numeri si trascinano col mouse e il destro li toglie.
 
 ### La prova
 
@@ -51,6 +54,8 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 
 **Ruote.** Ce ne sono cinque misure, da 24 a 88 mm. Tenendo premuto mentre ne posi una la ingrandisci guardando in su o di lato, la rimpicciolisci guardando in giù, e la misura resta nella barra per le prossime. Sul prato R la gira e T la sdraia. Su un albero o un foro la direzione la decide lui, quindi lì R e T girano il motore o il pezzo che la porta. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
 
+**Verricelli.** Avvolgono il filo finché c'è qualcosa da tirare e si fermano da soli a fine corsa. Su un carico sciolto, come una cassa appesa, tirano con poco più del suo peso, così non lo sbattono contro la puleggia. Un meccanismo, come un dito, ha invece tutta la forza.
+
 **Calamita.** Una piastra che si attacca ai pezzi come un blocco. Accesa con V attira le cose sciolte entro circa 3 cm e le tiene finché non la spegni.
 
 Nell'inventario, sotto **Parco giochi**, ci sono casse, cassette, una palla, birilli e una rampa. A parte la rampa restano liberi, e una macchina li può spingere, alzare o buttare giù. Le casse hanno i fori, quindi ci si può fissare una trave. La rampa sale nella direzione in cui guardi e con F se ne cambiano lunghezza e altezza. **Parco giochi** nel menu apre un prato con una gru già pronta, un ponte, i birilli e le casse.
@@ -61,7 +66,7 @@ K salva la macchina che guardi (o la più vicina) in **Il mio garage**, in cima 
 
 ### Costruisci con me
 
-Dal menu (Esc): una macchinina da guidare, una gru con la calamita, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
+Dal menu (Esc): una macchinina da guidare, una gru a filo, una gru con la calamita, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
 
 ### Sfide
 

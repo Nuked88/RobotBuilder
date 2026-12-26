@@ -4,7 +4,7 @@ import { createWorld } from './world.js';
 import { challengeDoc } from './challenges.js';
 import { View, THREE, stringColor } from './scene.js';
 import { ViewCube } from './viewcube.js';
-import { initPhysics, Sim } from './physics.js';
+import { initPhysics, Sim, stringRoute } from './physics.js';
 import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
 import { openStore, lastProjectId, setLastProjectId, saveFile } from './storage.js';
 import { servoParams } from './mjcf.js';
@@ -37,7 +37,7 @@ const S = {
   pulleyR: 6,
   tab: 'controls', peak: {}, rot: null, box: null, clip: [],
   tour: null,          // guided tutorial: {i, doneAt, was}
-  nodeSel: null, nodeHot: null, nodeDrag: null, // string path editing
+  nodeSel: null, nodeHot: null, nodeDrag: null, strand: null, // string path editing
   typed: { v: '', a: '', f: 0 }, // dimension being typed: value, angle, active field
   join: null,          // join tool: {id, i} the beam hole that will be moved
   draw: null,          // beam being drawn: {n, start:{x,z,base}, layer, sgn}
@@ -264,7 +264,7 @@ function reportSnaps() {
   });
   S.warnings = [...S.sim.warnings, ...extra];
   renderWarnings();
-  toast('Un filo scatta su una puleggia: guarda «Da controllare»');
+  toast(S.world ? 'Il filo è saltato dall\'altra parte di una puleggia. Torna a costruire (P), prendilo con la mano e legalo un po\' più lontano dalla ruota.' : 'Un filo scatta su una puleggia: guarda «Da controllare»');
 }
 
 let nodeLabels = [], nodeList = [], nodesReady = false;
@@ -507,7 +507,6 @@ function HOLE() { return 3.6; }
 const ringMat = new THREE.MeshBasicMaterial({ color: 0xf2b51c, depthTest: false, transparent: true });
 const ghostBeamMat = new THREE.MeshStandardMaterial({ color: 0xf2b51c, transparent: true, opacity: 0.55, depthWrite: false });
 const ghostBadMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, transparent: true, opacity: 0.45, depthWrite: false });
-const ghostLineMat = new THREE.LineDashedMaterial({ color: 0xf2b51c, dashSize: 3, gapSize: 2, depthTest: false });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const unitEdges = new THREE.LineSegments(new THREE.EdgesGeometry(unitBox), new THREE.LineBasicMaterial({ color: 0x231a00, transparent: true, opacity: 0.6 }));
 const wheelGeo = new Map();
@@ -515,7 +514,7 @@ const servoGhosts = new Map();
 const setQ = (obj, q) => obj.quaternion.set(q[1], q[2], q[3], q[0]);
 
 let ghostLabels = [];
-function clearGhost() { ghost.clear(); ghostLabels = []; }
+function clearGhost() { ghost.clear(); ghostLabels = []; view.showRoute(null); }
 // Ring round a socket, lying on the face you are looking at.
 function ring(h, scale = 1) {
   const m = new THREE.Mesh(ringGeo, ringMat);
@@ -711,28 +710,18 @@ function updateGhost(sx, sy) {
       if (!S.world) ghostLabels.push({ text: `${sp.name} · ${fmt(sp.kgcm, 1)} kg·cm`, pos: [top.x, top.y, top.z], cls: 'ghost' });
     }
   } else if (tool === 'string') {
-    const h = hoverTarget(sx, sy, { wheels: true, guides: true, shafts: false });
+    const h = hoverTarget(sx, sy, { wheels: true, guides: true, shafts: false }), d = S.stringDraft, drawn = d?.anchors || [], last = drawn[drawn.length - 1];
     S.hover = h;
-    const pts = [];
-    if (S.stringDraft) for (const a of S.stringDraft.anchors) { const p = anchorPos(S.doc, a); if (p) pts.push(p); }
-    if (h) {
-      const a = targetToAnchor(h);
-      const p = a && anchorPos(S.doc, a);
-      if (p) {
-        pts.push(p);
-        if (h.t === 'pulley' || h.t === 'winch') {
-          const w = (h.t === 'pulley' ? S.doc.pulleys : S.doc.winches).find((e) => e.id === h.id);
-          ring({ ...h, sgn: view.facing(h.n, p) }, (w.r + 1.5) / HOLE());
-        } else { ring(h, h.t === 'guide' ? 0.75 : 1); showEyelets(h); }
-        ghostLabels.push({ text: stringClickText(a), pos: [p.x, p.y, p.z + 5], cls: 'ghost' });
-      }
-    }
-    if (pts.length >= 2) {
-      const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
-      const l = new THREE.Line(g, ghostLineMat);
-      l.computeLineDistances();
-      l.renderOrder = 11;
-      ghost.add(l);
+    const a = targetToAnchor(h), p = a && anchorPos(S.doc, a), again = p && sameAnchor(a, last);
+    if (p) { ringTarget(h, p); ghostLabels.push({ text: stringClickText(a), pos: [p.x, p.y, p.z + 5], cls: 'ghost' }); }
+    if (drawn.length) {
+      const list = p && !again ? [...drawn, a] : drawn, loose = !p && !!S.world;
+      const way = wayOf(fitSides(loose ? [...list, loosePoint(sx, sy)] : list), d.kind);
+      const old = S.doc.strings.find((s) => s.id === d.replaceId) || 'new';
+      view.showRoute(way.pts, stringColor({ strings: [...S.doc.strings, 'new'] }, old), loose);
+      d.way = way;
+      if (p && !again && throughSolid(way)) Object.assign(ghostLabels[ghostLabels.length - 1], { cls: 'warn', text: `${drawn.length + 1} · passa attraverso un pezzo` });
+      if (S.world) updateNodes();
     }
   } else if (tool === 'join') {
     const h = hoverTarget(sx, sy, { shafts: !!S.join });
@@ -811,6 +800,60 @@ function targetToAnchor(h) {
   if (h.t === 'pulley') return { t: 'pulley', id: h.id, sx: h.sx, sz: h.sz };
   if (h.t === 'winch') return { t: 'winch', id: h.id };
   return null;
+}
+
+function ringTarget(h, p) {
+  if (h.t === 'pulley' || h.t === 'winch') {
+    const w = (h.t === 'pulley' ? S.doc.pulleys : S.doc.winches).find((e) => e.id === h.id);
+    ring({ ...h, sgn: view.facing(h.n, p) }, (w.r + 1.5) / HOLE());
+  } else { ring(h, h.t === 'guide' ? 0.75 : 1); showEyelets(h); }
+}
+// ---- the way a string really runs through some points, pulleys included, as the physics sees it.
+const pointAnchor = (p) => ({ t: 'world', p: [p.x, p.y, p.z] });
+// Where you are looking, for the end of a string that is not tied yet.
+function loosePoint(sx, sy) {
+  const s = view.pickSurface(sx, sy), far = 110;
+  return pointAnchor(s.point && s.distance < far * 3 ? s.point : s.ray.at(far, new THREE.Vector3()));
+}
+const ways = new Map();
+function wayOf(list, kind) {
+  const key = view.edition + kind + JSON.stringify(list), known = ways.get(key);
+  if (known) return known;
+  if (ways.size > 30) ways.clear();
+  const at = (a) => anchorPos(S.doc, a), end = list[list.length - 1];
+  // no string can end on a pulley: until it goes on, it stops at the rim
+  const full = end?.t === 'pulley' && at(end) ? [...list.slice(0, -1), pointAnchor(at(end))] : list;
+  const real = stringRoute(S.doc, full, kind);
+  const way = { list, pts: real || full.map(at).filter(Boolean).map((p) => [p.x, p.y, p.z]), on: real ? real.on : null };
+  ways.set(key, way);
+  return way;
+}
+// Strings do not bump into pieces: if one is in the way, say so before the click. Only solid pieces the
+// string is not tied to.
+function throughSolid(way) {
+  if (way.through !== undefined) return way.through;
+  const own = new Set(way.list.map((a) => a.part)), solids = S.doc.parts.filter((p) => !isBeam(p) && !p.wheel && !own.has(p.id)).map((p) => solidBox(p));
+  const inside = (q) => solids.some((b) => q.every((v, k) => v > b.min[k] + 0.8 && v < b.max[k] - 0.8));
+  way.through = way.pts.some((a, i) => { const b = way.pts[i + 1]; if (!b) return false; const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 2); return Array.from({ length: n }, (_, j) => a.map((v, k) => v + ((b[k] - v) * (j + 0.5)) / n)).some(inside); });
+  return way.through;
+}
+// On a joint the side of a pulley is a choice (it says which way the joint bends): there we keep the
+// one you point at. Everywhere else the string simply goes round it.
+const onJoint = (w) => S.doc.pins.some((q) => q.type !== 'weld' && fam(q) === fam(w) && Math.abs(q.x - w.x) < EPS && Math.abs(q.z - w.z) < EPS) || S.doc.parts.some((q) => isServo(q) && fam(q) === fam(w) && Math.abs(q.x - w.x) < EPS && Math.abs(q.z - w.z) < EPS);
+// Gives each pulley of the list (or only those in `which`) the side on which the string leans on it.
+function fitSides(list, which = null) {
+  if (!S.world) return list;
+  const out = list.slice(), wheel = (a) => S.doc.pulleys.find((e) => e.id === a.id);
+  const at = (a) => (a?.t === 'pulley' ? wheel(a) && wheelWorld(wheel(a)) : a && anchorPos(S.doc, a));
+  out.forEach((a, i) => {
+    const w = a.t === 'pulley' && (!which || which.includes(i)) && wheel(a), A = at(out[i - 1]), B = at(out[i + 1]);
+    if (!w || a.keep || onJoint(w) || !A || !B) return;
+    // from the straight line between the points before and after it, towards the pulley and past it
+    const n = fam(w), p = toFam(n, A), q = toFam(n, B), vx = q.x - p.x, vz = q.z - p.z, L2 = vx * vx + vz * vz;
+    const t = L2 > 0.01 ? clamp(((w.x - p.x) * vx + (w.z - p.z) * vz) / L2, 0, 1) : 0, dx = w.x - p.x - vx * t, dz = w.z - p.z - vz * t, d = Math.hypot(dx, dz);
+    if (d > 0.3) out[i] = { ...a, sx: dx / d, sz: dz / d };
+  });
+  return out;
 }
 
 // ------------------------------------------------------------------ actions
@@ -1058,8 +1101,10 @@ function clickStringRaw(dbl) {
   if (!list.length && a?.t === 'pulley') { toast('Il filo deve partire da un foro, un occhiello o un verricello.'); return; }
   const last = list[list.length - 1];
   const again = a && sameAnchor(a, last);
-  if (again && a.t === 'pulley') { list[list.length - 1] = a; return; } // clicked the same pulley: just change side
+  if (again && a.t === 'pulley') { if (S.world) flipSide(list, list.length - 1); else list[list.length - 1] = a; return; } // clicked the same pulley: just change side
+  if (again && S.world && list.length < 2) return; // a double click on the start is no string
   if (a && !again) list.push(a);
+  S.stringDraft.anchors = fitSides(list);
   const finish = dbl || again || (a && a.t === 'winch' && list.length > 1);
   if (finish) finishString();
   updateHint();
@@ -1078,6 +1123,7 @@ function finishString() {
   if (!d) return;
   while (d.anchors.length && d.anchors[d.anchors.length - 1].t === 'pulley') d.anchors.pop();
   if (d.anchors.length < 2) { toast('Un filo ha bisogno di almeno due punti.'); updateHint(); return; }
+  d.anchors = fitSides(d.anchors);
   pushUndo();
   const old = d.replaceId != null ? S.doc.strings.find((x) => x.id === d.replaceId) : null;
   if (old) { old.anchors = d.anchors; S.selected = old.id; commit(); setTool('select'); return; }
@@ -1117,6 +1163,7 @@ function cancelDrafts() {
   S.draw = null;
   S.blockDraft = S.rimDraft = null;
   S.stringDraft = null;
+  endNode(false); S.strand = null;
   nodeLabels = []; nodeList = [];
   clearGhost();
   updateHint();
@@ -2015,7 +2062,9 @@ function pathProblem(list) {
 }
 function nodeString() {
   if (S.mode !== 'edit') return null;
-  if (S.tool === 'string' && S.stringDraft) return { anchors: S.stringDraft.anchors, draft: true };
+  if (S.nodeDrag?.show) return S.nodeDrag.show;
+  if (S.tool === 'string' && S.stringDraft) { const d = S.stringDraft, way = S.world && d.way; return { anchors: way ? way.list.slice(0, d.anchors.length) : d.anchors, path: way ? way.pts : null, draft: true }; }
+  if (S.strand) return S.doc.strings.find((x) => x.id === S.strand.id) || null;
   if (S.tool === 'select' && S.selected !== null && !S.multi.length) return S.doc.strings.find((x) => x.id === S.selected) || null;
   return null;
 }
@@ -2025,16 +2074,21 @@ const nodeLeaders = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE
 nodeLeaders.renderOrder = 18; nodeLeaders.frustumCulled = false; nodeLeaders.raycast = () => {};
 view.scene.add(nodeLeaders);
 nodesReady = true;
-function onPath(path, p) {
+function onPath(path, p, from = 0) {
   let best = null, run = 0;
   for (let k = 0; k + 1 < path.length; k++) {
     const a = path[k], b = path[k + 1], v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2], L = Math.sqrt(L2);
     const t = L2 ? clamp(((p.x - a[0]) * v[0] + (p.y - a[1]) * v[1] + (p.z - a[2]) * v[2]) / L2, 0, 1) : 0;
     const q = { x: a[0] + v[0] * t, y: a[1] + v[1] * t, z: a[2] + v[2] * t }, d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
-    if (!best || d < best.d) best = { q, d, s: run + L * t };
+    if (run + L * t >= from - 0.5 && (!best || d < best.d - 0.01)) best = { q, d, s: run + L * t };
     run += L;
   }
   return best;
+}
+// Where each point of a string is along its path, one after the other.
+function alongPath(path, raw) {
+  let s = 0;
+  return raw.map((p) => { const o = p && path && path.length > 1 ? onPath(path, p, s) : null; if (o) s = o.s; return o; });
 }
 function pathAt(path, s) {
   for (let k = 0; k + 1 < path.length; k++) {
@@ -2051,17 +2105,18 @@ function updateNodes() {
   const s = nodeString();
   if (!s) { S.nodeSel = null; done(); return; }
   const raw = s.anchors.map((a) => anchorPos(S.doc, a));
-  const path = !s.draft && S.mode === 'edit' ? view.stringLines.get(s.id)?.userData.pts : null;
-  const on = raw.map((p) => (p && path && path.length > 1 ? onPath(path, p) : null));
+  const path = s.path || (!s.draft && S.mode === 'edit' ? view.stringLines.get(s.id)?.userData.pts : null);
+  const on = alongPath(path, raw), hand = S.strand && !S.nodeDrag ? S.strand : null;
   const pts = raw.map((p, i) => (on[i] ? on[i].q : p));
   pts.forEach((p, i) => {
     if (!p) return;
     nodeList.push({ i, plus: false, p });
-    nodeLabels.push({ text: String(i + 1), pos: [p.x, p.y, p.z], cls: 'node' + (i === S.nodeSel || i === S.nodeHot ? ' sel' : '') });
+    nodeLabels.push({ text: String(i + 1), pos: [p.x, p.y, p.z], cls: 'node' + (i === (hand ? (hand.plus ? null : hand.i) : s.hot ?? S.nodeHot ?? S.nodeSel) ? ' sel' : '') });
     if (on[i] && on[i].d > 2) lead.push(new THREE.Vector3(p.x, p.y, p.z), new THREE.Vector3(raw[i].x, raw[i].y, raw[i].z));
   });
   done();
-  if (s.draft) return;
+  if (hand?.plus) nodeLabels.push({ text: '+', pos: hand.at, cls: 'node plus' });
+  if (s.draft || hand) return;
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], b = pts[i + 1];
     if (!a || !b) continue;
@@ -2088,58 +2143,121 @@ function removeNode(i) {
   S.nodeSel = null;
   commit();
 }
+// What happens to string s if the point being moved (d.i, or a new one after it) goes to target h:
+// {list, text, way}. list is null if nothing can come of it.
+function nodeTo(s, d, h, sx, sy) {
+  const n = s.anchors.length, at = d.plus ? d.i + 1 : d.i, end = !d.plus && (at === 0 || at === n - 1), name = (k) => k + 1;
+  const as = (list, more) => ({ list, way: wayOf(list, s.kind), at, ...more });
+  const without = d.plus ? s.anchors : s.anchors.filter((_, k) => k !== at);
+  let a = targetToAnchor(h);
+  if (a && !anchorPos(S.doc, a)) a = null;
+  if (a?.t === 'world' && !end) a = null; // on the grass only an end can be tied
+  if (!a) {
+    if (d.plus) return as(s.anchors, { text: 'Resta com\'era', idle: true });
+    if (!end) return as(without, { text: 'Non passa più di qui', gone: true });
+    const far = s.anchors.slice(); far[at] = loosePoint(sx, sy);
+    return { list: null, way: wayOf(at ? far : far.reverse(), s.kind), at, loose: true, text: 'Legalo a un pezzo o al prato' };
+  }
+  const list = d.plus ? [...s.anchors.slice(0, at), a, ...s.anchors.slice(at)] : s.anchors.map((x, k) => (k === at ? a : x));
+  const twin = [at - 1, at + 1].find((k) => list[k] && sameAnchor(a, list[k]));
+  if (twin !== undefined) { // onto its neighbour: the two become one
+    const bad = pathProblem(without);
+    return bad ? { list: null, way: wayOf(s.anchors, s.kind), at, text: bad } : as(without, { text: d.plus ? 'Passa già di qui' : `Si unisce al punto ${name(d.plus || twin < at ? twin : twin - 1)}`, idle: d.plus, gone: !d.plus });
+  }
+  const bad = pathProblem(list);
+  if (bad) return { list: null, way: wayOf(s.anchors, s.kind), at, text: bad };
+  let fit = fitSides(list, [at]);
+  if (fit[at].t === 'pulley' && d.flip) fit[at] = { ...fit[at], sx: -fit[at].sx, sz: -fit[at].sz, keep: true };
+  let way = wayOf(fit, s.kind);
+  // the pulleys beside it: one it no longer leans on is taken from the other side
+  if (way.on) { const near = [at - 1, at + 1].filter((k) => fit[k]?.t === 'pulley' && !way.on.has(fit[k].id)); if (near.length) { fit = fitSides(fit, near); way = wayOf(fit, s.kind); } }
+  const off = fit[at].t === 'pulley' && way.on && !way.on.has(fit[at].id), odd = !off && throughSolid(way);
+  return { list: fit, way, at, text: `${name(at)} · ${anchorLabel(a)}${off ? ': da questa parte non la tocca' : odd ? ', attraverso un pezzo' : ''}`, off: off || odd };
+}
 function updateNodeDrag(sx, sy) {
   const d = S.nodeDrag, s = S.doc.strings.find((x) => x.id === d.sid);
   if (!s) return;
-  if (Math.hypot(sx - d.x, sy - d.y) > 5) d.moved = true;
+  if (!d.hand && Math.hypot(sx - d.x, sy - d.y) > 5) d.moved = true;
   if (!d.moved) return;
   clearGhost();
-  ghostLabels = [];
-  d.cand = null;
-  const h = hoverTarget(sx, sy, { wheels: true, guides: true, shafts: false });
-  const a = targetToAnchor(h), p = a && anchorPos(S.doc, a);
-  if (!p) return;
-  const list = s.anchors.map((x) => ({ ...x }));
-  if (d.plus) list.splice(d.i + 1, 0, a); else list[d.i] = a;
-  const at = d.plus ? d.i + 1 : d.i, bad = pathProblem(list);
-  if (h.t === 'pulley' || h.t === 'winch') {
-    const w = (h.t === 'pulley' ? S.doc.pulleys : S.doc.winches).find((e) => e.id === h.id);
-    ring({ ...h, sgn: view.facing(h.n, p) }, (w.r + 1.5) / HOLE());
-  } else { ring(h, h.t === 'guide' ? 0.75 : 1); showEyelets(h); }
-  const line = [list[at - 1], a, list[at + 1]].filter(Boolean).map((x) => anchorPos(S.doc, x)).filter(Boolean);
-  if (line.length >= 2) {
-    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(line.map((q) => new THREE.Vector3(q.x, q.y, q.z))), ghostLineMat);
-    l.computeLineDistances();
-    l.renderOrder = 11;
-    ghost.add(l);
-  }
-  ghostLabels.push({ text: bad || `${at + 1} · ${anchorLabel(a)}`, pos: [p.x, p.y, p.z + 5], cls: bad ? 'warn' : 'ghost' });
-  if (!bad) d.cand = list;
+  const h = hoverTarget(sx, sy, { wheels: true, guides: true, shafts: false }), r = nodeTo(s, d, h, sx, sy), a = targetToAnchor(h), p = a && anchorPos(S.doc, a);
+  Object.assign(d, { cand: r.idle ? null : r.list, text: r.text, bad: !r.list && !r.loose, warn: r.gone || r.off || r.loose, now: r, pulley: r.list?.[r.at]?.t === 'pulley' && !r.gone && !r.idle });
+  if (view.muted !== s.id) { view.muted = s.id; drawStrings(); }
+  const pts = r.way.pts;
+  view.showRoute(pts, stringColor(S.doc, s), !!r.loose);
+  if (p && !(h.t === 'floor' && r.gone)) ringTarget(h, p);
+  d.show = { anchors: r.loose ? s.anchors.filter((_, k) => k !== r.at) : r.list || s.anchors, path: pts, draft: true, hot: r.loose || r.gone || r.idle ? null : r.at };
+  updateNodes();
+  const q = p || anchorPos(S.doc, loosePoint(sx, sy));
+  if (!d.hand) ghostLabels.push({ text: r.text, pos: [q.x, q.y, q.z + 5], cls: d.bad ? 'warn' : 'ghost' });
+}
+// Let the point go. With keep false everything stays as it was. True if the string changed.
+function endNode(keep = true) {
+  const d = S.nodeDrag, s = d && S.doc.strings.find((x) => x.id === d.sid);
+  if (!d) return false;
+  S.nodeDrag = null; view.muted = null;
+  clearGhost();
+  const done = !!(keep && s && d.moved && d.cand);
+  if (done) { pushUndo(); s.anchors = d.cand; S.nodeSel = d.hand || d.now.gone ? null : d.now.at; commit(); }
+  drawStrings(); updateNodes();
+  return done;
 }
 function endNodeDrag() {
-  const d = S.nodeDrag, s = S.doc.strings.find((x) => x.id === d.sid);
-  S.nodeDrag = null;
-  clearGhost();
-  ghostLabels = [];
-  if (!s) return;
-  if (d.moved && d.cand) { pushUndo(); s.anchors = d.cand; S.nodeSel = d.plus ? d.i + 1 : d.i; commit(); return; }
-  if (!d.moved) {
-    if (d.plus) toast('Trascina il + su un foro, un occhiello o una puleggia: il filo passerà da lì.');
-    else S.nodeSel = S.nodeSel === d.i ? null : d.i;
-  }
+  const d = S.nodeDrag;
+  if (endNode() || d.moved) return;
+  if (d.plus) toast('Trascina il + su un foro, un occhiello o una puleggia: il filo passerà da lì.');
+  else S.nodeSel = S.nodeSel === d.i ? null : d.i;
   updateNodes();
   renderInspector();
+}
+// Moving pieces about can leave a pulley on the wrong side of its string. `leaning` says which strings
+// lean on which pulleys now; `refit` puts back round them those that no longer do.
+const leaning = () => new Map(S.doc.strings.filter((s) => s.anchors.some((a) => a.t === 'pulley')).map((s) => [s.id, wayOf(s.anchors, s.kind).on]));
+function refit(was) {
+  let any = false;
+  for (const s of S.doc.strings) {
+    const on = was?.get(s.id), now = on?.size && wayOf(s.anchors, s.kind).on;
+    if (!now) continue;
+    const off = s.anchors.map((a, i) => (a.t === 'pulley' && on.has(a.id) && !now.has(a.id) ? i : -1)).filter((i) => i >= 0), list = off.length ? fitSides(s.anchors, off) : null;
+    if (list && off.some((i) => wayOf(list, s.kind).on?.has(list[i].id))) { s.anchors = list; any = true; }
+  }
+  if (any) commit();
+}
+// ---- the same, in the world: the crosshair on a string means the nearest of its points, or a new one there.
+function aimStrand(id, point) {
+  const s = id != null && point && S.doc.strings.find((x) => x.id === id), path = s && view.stringLines.get(id)?.userData.pts, was = S.strand;
+  S.strand = null;
+  if (path?.length > 1) {
+    const on = alongPath(path, s.anchors.map((a) => anchorPos(S.doc, a))), me = onPath(path, point), end = path.length;
+    let i = 0, best = Infinity;
+    on.forEach((o, k) => { if (o && Math.abs(o.s - me.s) < best) { best = Math.abs(o.s - me.s); i = k; } });
+    const k = on.findIndex((o, j) => o && on[j + 1] && me.s >= o.s && me.s <= on[j + 1].s), long = k < 0 ? 0 : on[k + 1].s - on[k].s;
+    const plus = k >= 0 && end > 1 && best > Math.min(8, long * 0.35), a = s.anchors[i];
+    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], end: !plus && (i === 0 || i === s.anchors.length - 1), pulley: !plus && a.t === 'pulley', off: !plus && a.t === 'pulley' && wayOf(s.anchors, s.kind).on?.has(a.id) === false };
+  }
+  if (was || S.strand) updateNodes();
+}
+function takeNode() { const t = S.strand; if (!t) return false; S.nodeDrag = { sid: t.id, i: t.i, plus: t.plus, end: t.end, hand: true, moved: false, cand: null, text: 'Guarda dove deve passare e clicca' }; S.strand = null; S.nodeDrag.show = { anchors: S.doc.strings.find((x) => x.id === t.id).anchors, path: view.stringLines.get(t.id).userData.pts, draft: true, hot: t.plus ? null : t.i }; updateNodes(); return true; }
+// The other way round a pulley: the point in your hand, the one you look at, or the last one drawn.
+function flipSide(list, i) { const a = list[i]; list[i] = { ...a, sx: -a.sx, sz: -a.sz, keep: true }; }
+function flipNode() {
+  if (S.nodeDrag) { if (!S.nodeDrag.pulley) return false; S.nodeDrag.flip = !S.nodeDrag.flip; return true; }
+  if (S.stringDraft) { const l = S.stringDraft.anchors, i = l.findLastIndex((a) => a.t === 'pulley'); if (i < 0) return false; if (S.stringDraft.way) l[i] = S.stringDraft.way.list[i]; flipSide(l, i); return true; }
+  const s = S.strand?.pulley && S.doc.strings.find((x) => x.id === S.strand.id);
+  if (!s) return false;
+  pushUndo(); s.anchors = s.anchors.slice(); flipSide(s.anchors, S.strand.i); commit();
+  return true;
 }
 // What a click of the string tool will do, said next to the cursor.
 function stringClickText(a) {
   const list = S.stringDraft?.anchors || [];
   if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : a.t === 'pulley' ? 'Non si parte da una puleggia' : '1 · lega qui l\'inizio';
   const n = list.length + 1, last = list[list.length - 1];
-  if (sameAnchor(a, last)) return a.t === 'pulley' ? 'Cambia il lato della puleggia' : 'Clic: il filo finisce qui';
+  if (sameAnchor(a, last)) return a.t === 'pulley' ? (S.world ? 'Ora guarda dove prosegue' : 'Cambia il lato della puleggia') : S.world && n < 3 ? 'Ora guarda dove arriva' : 'Clic: il filo finisce qui';
   if (a.t === 'winch') return `${n} · finisce sul verricello`;
-  if (a.t === 'pulley') return `${n} · gira attorno alla puleggia da questo lato`;
+  if (a.t === 'pulley') return `${n} · gira attorno alla puleggia${S.world ? '' : ' da questo lato'}`;
   if (a.t === 'guide') return `${n} · passa nell'occhiello`;
-  return `${n} · passa da qui (doppio clic: finisce qui)`;
+  return `${n} · passa da qui${S.world ? '' : ' (doppio clic: finisce qui)'}`;
 }
 
 // ------------------------------------------------------------------ panel tabs
@@ -2516,7 +2634,7 @@ function motorList() {
     const list = winchStrings(w);
     if (!list.length) continue;
     const c = S.controls.winch, get = () => c[w.id] ?? 0;
-    out.push({ kind: 'winch', id: w.id, obj: w, name: w.name || `Verricello ${++n}`, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
+    out.push({ kind: 'winch', id: w.id, obj: w, name: w.name || `Verricello${S.doc.winches.length > 1 ? ` ${++n}` : ''}`, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
   }
   n = 0;
   let turns = 0;
@@ -2931,7 +3049,7 @@ function renderInspector() {
       li.onclick = (e) => { if (e.target.classList.contains('px')) { S.nodeHot = null; removeNode(i); return; } S.nodeSel = S.nodeSel === i ? null : i; updateNodes(); renderInspector(); };
       ol.appendChild(li);
     });
-    if (editable && !S.world) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, occhiello o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
+    if (editable) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, occhiello o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
     const rb = add(`<button ${editable ? '' : 'disabled'}>Rifai il percorso da capo</button>`);
     rb.title = 'Riclicca i punti da cui passa: il filo tiene nome e impostazioni';
     rb.onclick = () => { setTool('string'); S.stringDraft = { kind: o.kind, anchors: [], replaceId: o.id }; updateHint(); };
@@ -3076,7 +3194,7 @@ const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin,
 const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
-  finishString, removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
+  finishString, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
