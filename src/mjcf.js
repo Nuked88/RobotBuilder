@@ -10,6 +10,7 @@ import {
   motorName, wheelAxis, rampCorners, qInv, qMul, qRot, vadd, vsub, vscale, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
+import { passages } from './rope.js';
 
 const mm = (v) => v / 1000; // mm -> m
 const f = (...v) => v.map((x) => (+(+x).toFixed(6)).toString()).join(' ');
@@ -176,11 +177,17 @@ export function buildMJCF(doc, opts = {}) {
     const items = [];
     const point = (node, p) => items.push({ kind: 'site', node, p, name: addSite(node, p) });
     let winch = null;
+    const mouths = s.touch === false ? [] : opts.mouths?.get(s.id) || passages(doc, s.anchors), heads = [null, null]; // where it goes in and out of the holes
     s.anchors.forEach((a, k) => {
       if (a.t === 'hole' || a.t === 'guide') {
         const part = partById.get(a.part);
         if (!part || !isBeam(part)) return;
-        point(part.id, a.t === 'hole' ? holeWorld(part, a.i) : guideWorld(part, a.i, a.side));
+        const at = a.t === 'hole' ? holeWorld(part, a.i) : guideWorld(part, a.i, a.side);
+        if (mouths[k]) {
+          for (const p of mouths[k]) point(part.id, p);
+          if (mouths[k].length > 1) items[items.length - 2].inner = true;
+          if (!k || k === s.anchors.length - 1) heads[k ? 1 : 0] = addSite(part.id, at);
+        } else point(part.id, at);
       } else if (a.t === 'pt') {
         const part = partById.get(a.part);
         if (part) point(part.id, localToWorld(part, a.p));
@@ -224,7 +231,7 @@ export function buildMJCF(doc, opts = {}) {
       path += xmlOf(it);
       const next = items[i + 1];
       if (s.touch === false || !next) return;
-      const home = it.kind === 'site' ? it : next, spare = Array.from({ length: Math.max(3, Math.min(8, Math.floor(40 / items.length))) }, () => addSite(home.node, home.p));
+      const home = it.kind === 'site' ? it : next, spare = Array.from({ length: it.inner ? 0 : Math.max(4, Math.min(8, Math.floor(56 / items.length))) }, () => addSite(home.node, home.p));
       legs.push({ from: it.name, to: next.name, home: home.name, before: home === it, spare });
       path += spare.map((n) => `<site site="${n}"/>`).join('');
     });
@@ -240,7 +247,7 @@ export function buildMJCF(doc, opts = {}) {
       attrs = s.stiffness > 0 ? ` stiffness="${f(s.stiffness)}" springlength="0 ${f(rest)}"` : ` limited="true" range="0 ${f(rest)}"`;
     }
     tendonXml.push(`<spatial name="${tname}" width="0.0006" damping="0.3"${attrs}>${path}</spatial>`);
-    meta.strings[s.id] = { tendon: tname, legs, size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
+    meta.strings[s.id] = { tendon: tname, legs, heads, size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
     if (winch) {
       const fmax = winchForce(winch);
       const len = rest ?? 0.1;

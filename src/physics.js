@@ -3,7 +3,7 @@ import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
 import { qMul, qRot } from './model.js';
 import { Strands } from './strands.js';
-import { struck, around } from './rope.js';
+import { struck, around, passages } from './rope.js';
 
 let mj = null;
 export async function initPhysics() {
@@ -48,17 +48,26 @@ function tendonLine(data, t) {
   return pts;
 }
 
+// A string tied in the hole of a beam is seen going into it: the middle of the hole at either end.
+function capped(pts, data, heads) {
+  const at = (s) => [data.site_xpos[3 * s], data.site_xpos[3 * s + 1], data.site_xpos[3 * s + 2]];
+  if (heads?.[0] >= 0) { pts.unshift(at(heads[0])); pts.wraps = pts.wraps.map((i) => i + 1); }
+  if (heads?.[1] >= 0) pts.push(at(heads[1]));
+  return pts;
+}
+const headIds = (model, info) => info.heads?.map((n) => (n ? mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE.value, n) : -1));
+
 // Where a string through these anchors really runs in the design, before there is one: points in mm,
 // and in `on` the pulleys it leans on. Only the pieces it touches are compiled, so it is quick.
 export function stringRoute(doc, anchors, kind = 'string', touch = true) {
   if (!mj || anchors.length < 2) return null;
   const has = (k) => new Set(anchors.map((a) => a[k])), parts = has('part'), ids = has('id');
-  const small = { ...doc, pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors, touch }] };
+  const small = { ...doc, pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors, touch }] }, mouths = new Map([[0, passages(doc, anchors)]]);
   let out = null;
   try {
     for (let n = 0; n < 4; n++) {
       small.parts = doc.parts.filter((p) => parts.has(p.id));
-      const next = routeIn(small);
+      const next = routeIn(small, mouths);
       if (!next) return out;
       out = next;
       // something else in the way: once more, with that and what stands around it
@@ -69,15 +78,15 @@ export function stringRoute(doc, anchors, kind = 'string', touch = true) {
   } catch { /* what we have */ }
   return out;
 }
-function routeIn(doc) {
+function routeIn(doc, mouths) {
   let m = null, d = null;
   try {
-    const { xml, meta } = buildMJCF(doc);
+    const { xml, meta } = buildMJCF(doc, { mouths });
     if (!meta.strings[0]) return null;
     m = mj.MjModel.from_xml_string(xml); d = new mj.MjData(m);
     const own = new Strands(mj, doc, meta);
     if (own.any) { own.bind(m, d); own.lay(); } else mj.mj_forward(m, d);
-    const line = tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), out = line.map((p) => p.map((v) => v * 1000));
+    const line = capped(tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), d, headIds(m, meta.strings[0])), out = line.map((p) => p.map((v) => v * 1000));
     out.on = new Set(doc.pulleys.filter((w) => line.geoms.has(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
     return out;
   } finally { d?.delete(); m?.delete(); }
@@ -110,6 +119,7 @@ export class Sim {
     const id = (type, name) => mj.mj_name2id(this.model, mj.mjtObj[type].value, name);
     this.bodyId = {};
     for (const [pid, name] of Object.entries(this.meta.parts)) this.bodyId[pid] = id('mjOBJ_BODY', name);
+    this.headId = {}; for (const [sid, info] of Object.entries(this.meta.strings)) this.headId[sid] = headIds(this.model, info);
     this.tendonId = {}; this.actId = {}; this.rest = {};
     for (const [sid, info] of Object.entries(this.meta.strings)) {
       this.tendonId[sid] = id('mjOBJ_TENDON', info.tendon);
@@ -298,14 +308,14 @@ export class Sim {
     const t = this.tendonId[sid];
     if (t === undefined || t < 0) return null;
     const r = this.strands.lies(sid);
-    if (!r) return tendonLine(this.data, t);
+    if (!r) return capped(tendonLine(this.data, t), this.data, this.headId[sid]);
     const pts = []; pts.wraps = []; pts.geoms = new Set(); pts.loose = true;
     r.legs.forEach((l, i) => {
-      const own = l.chain.points();
+      const own = l.chain ? l.chain.points() : l.points();
       if (r.arcs[i]) { const g = r.items[i].geom; pts.geoms.add(g); round(pts, arc(this.data, g, pts[pts.length - 1], own[0])); }
       pts.push(...(i && !r.arcs[i] ? own.slice(1) : own));
     });
-    return pts;
+    return capped(pts, this.data, this.headId[sid]);
   }
 
   // Tension in newtons (>= 0).

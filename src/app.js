@@ -15,7 +15,7 @@ import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, wheelAt, wheelAxis, hubOf, isSpin, motorName,
+  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -81,11 +81,11 @@ const HINTS = {
   pin: 'Clicca un foro per metterci un perno: unisce il pezzo con quello che c\'è dietro. Clicca un perno esistente per <b>cambiarne il tipo</b>.',
   servo: 'Clicca un foro per montarci il <b>servo</b>: l\'albero esce verso di te. <b>R</b> gira il corpo. Poi appoggia una trave o un blocco sull\'albero: è quello che il servo fa girare.',
   pulley: 'Clicca un foro per montarci una <b>puleggia</b>: il filo ci gira attorno e cambia direzione.',
-  string0: 'Clicca il punto di partenza del filo: un <b>verricello</b> (filo motorizzato) o un foro. Per un <b>occhiello</b> punta <b>di fianco alla trave</b>: si aggancia da solo.',
-  string1: 'Clicca in ordine i punti da cui passa: fori, <b>occhielli</b> (punta di fianco alla trave), pulegge (dal <b>lato</b> in cui vuoi il filo). I numeri mostrano il percorso. <b>Backspace</b> toglie l\'ultimo punto, doppio clic o <b>Invio</b> chiude, <b>Esc</b> annulla.',
+  string0: 'Clicca il punto di partenza del filo: un <b>verricello</b> (filo motorizzato) o un foro. Per un <b>anellino</b> punta <b>di fianco alla trave</b>: si aggancia da solo.',
+  string1: 'Clicca in ordine i punti da cui passa: fori, <b>anellini</b> (punta di fianco alla trave), pulegge (dal <b>lato</b> in cui vuoi il filo). I numeri mostrano il percorso. <b>Backspace</b> toglie l\'ultimo punto, doppio clic o <b>Invio</b> chiude, <b>Esc</b> annulla.',
   winch: 'Clicca un foro per montare un <b>verricello</b>: poi partici con un filo e lo comandi con lo slider.',
   erase: 'Clicca quello che vuoi togliere.',
-  reroute: 'Rifai il percorso: clicca di nuovo, in ordine, tutti i punti da cui passa il filo (verricello, fori, <b>occhielli</b>, pulegge). <b>Esc</b> lascia il percorso di prima.',
+  reroute: 'Rifai il percorso: clicca di nuovo, in ordine, tutti i punti da cui passa il filo (verricello, fori, <b>anellini</b>, pulegge). <b>Esc</b> lascia il percorso di prima.',
   run: 'Simulazione in corso: usa gli <b>slider</b> a destra o <b>trascina</b> i pezzi. Premi ■ per tornare a costruire.',
 };
 function updateHint() {
@@ -373,6 +373,39 @@ function facePoint(n, x, z, layer, sgn, extra = 0) {
 // ground, and (for strings) wheels and eyelets. A socket says which family it belongs
 // to (n), where it is in that family (x, z, layer) and which side you are looking at it from (sgn):
 // new pieces go on layer + sgn. Only what is actually visible counts, like pointing at it.
+// In the world, with a string in hand: what you get of a beam is what you look at on the beam itself, from
+// any side and any distance. The holes for the middle of it, the eyelets for its edges, its sides and the
+// air just beside them. `score` is 0 on the beam, else how far beside it you are looking (mm).
+function beamSpot(part, surf) {
+  const n = fam(part), a = rad(part.angle), c = Math.cos(a), s = Math.sin(a), H = BEAM_W / 2, end = (part.holes - 1) * P;
+  const own = (p) => { const q = toFam(n, p), dx = q.x - part.x, dz = q.z - part.z; return [dx * c + dz * s, dz * c - dx * s, (q.layer - part.layer) * P]; };
+  const o = surf.ray.origin, O = own(o), E = own({ x: o.x + surf.ray.direction.x, y: o.y + surf.ray.direction.y, z: o.z + surf.ray.direction.z }), D = E.map((v, k) => v - O[k]);
+  let t0 = 0, t1 = Infinity, face = -1; // where the look goes into the beam, and through which face
+  [[-H, end + H], [-H, H], [-H, H]].forEach(([lo, hi], k) => {
+    const v = Math.abs(D[k]) < 1e-9 ? 1e-9 : D[k], q = [(lo - O[k]) / v, (hi - O[k]) / v].sort((x, y) => x - y);
+    if (q[0] > t0) { t0 = q[0]; face = k; }
+    t1 = Math.min(t1, q[1]);
+  });
+  const hit = face >= 0 && t0 < t1;
+  let ring = null;
+  for (let i = 0; i < part.holes; i++) for (const side of [1, -1]) {
+    const v = [i * P - O[0], side * GUIDE_OFF - O[1], -O[2]], t = v[0] * D[0] + v[1] * D[1] + v[2] * D[2], d = Math.hypot(v[0] - t * D[0], v[1] - t * D[1], v[2] - t * D[2]);
+    if (t > 1 && (!ring || d < ring.d - 0.2 || (d < ring.d + 0.2 && t < ring.t))) ring = { i, side, t, d };
+  }
+  const guide = (i, side, score, depth) => { const q = guidePos(part, i, side); return { t: 'guide', part, i, side, n, x: q.x, z: q.z, layer: part.layer, sgn: view.facing(n, holeWorld(part, i)), score, depth, d: score }; };
+  if (ring && ring.d < 2.1 && ring.t < (hit ? t0 + 1 : Infinity) && ring.t < surf.distance + 2.5) return guide(ring.i, ring.side, 0, ring.t);
+  if (hit && t0 < surf.distance + 3) {
+    const at = O.map((v, k) => v + D[k] * t0), i = clamp(Math.round(at[0] / P), 0, part.holes - 1);
+    if (face === 1 || Math.abs(at[1]) > HOLE_R) return guide(i, Math.sign(at[1]) || 1, 0, t0);
+    const h = holePos(part, i);
+    return { t: 'hole', part, i, n, x: h.x, z: h.z, layer: part.layer, sgn: face === 2 ? Math.sign(at[2]) : view.facing(n, holeWorld(part, i)), score: 0, depth: t0, d: 0 };
+  }
+  // beside it: farther away the same angle is worth more millimetres
+  if (!ring || ring.t > surf.distance + 6) return null;
+  const room = surf.id !== undefined && surf.id !== part.id ? 2.6 : Math.hypot(clamp(ring.t * 0.045, 2.6, 7), P / 2);
+  return ring.d < room ? guide(ring.i, ring.side, ring.d, ring.t) : null;
+}
+
 function hoverTarget(sx, sy, opts = {}) {
   const doc = S.doc;
   const surf = view.pickSurface(sx, sy);
@@ -394,7 +427,7 @@ function hoverTarget(sx, sy, opts = {}) {
           const fp = view.famPoint(sx, sy, n, w.layer);
           let sxv = 1, szv = 0;
           if (fp) { const L = Math.hypot(fp.x - w.x, fp.z - w.z) || 1; sxv = (fp.x - w.x) / L; szv = (fp.z - w.z) / L; }
-          wheel = { t, id: w.id, n, x: w.x, z: w.z, layer: w.layer, sgn: w.dir || 1, d, sx: sxv, sz: szv };
+          wheel = { t, id: w.id, n, x: w.x, z: w.z, layer: w.layer, sgn: w.dir || 1, d, sx: sxv, sz: szv, depth: depthOf(cw) };
         }
       }
     }
@@ -416,6 +449,11 @@ function hoverTarget(sx, sy, opts = {}) {
     if (isBeam(part)) {
       const n = fam(part);
       if (!famOk(n)) continue;
+      if (opts.guides && S.world) {
+        const q = beamSpot(part, surf);
+        if (q && (!best || q.score < best.score - 0.05 || (q.score < best.score + 0.05 && q.depth < best.depth))) best = q;
+        continue;
+      }
       const sgn = view.facing(n, holeWorld(part, 0));
       if (opts.guides) {
         // the strip along each edge of a beam belongs to its eyelets: point beside the beam, not at
@@ -448,6 +486,7 @@ function hoverTarget(sx, sy, opts = {}) {
   }
   // the side of a beam, where there are no holes: things are glued there
   if (opts.sides && surf.point && (!best || best.part?.id === surf.id)) { const q = sideSocket(surf); if (q && famOk(q.n)) return q; }
+  if (wheel && best && opts.guides && S.world) return best.score < 2 && best.depth < wheel.depth - 2 ? best : wheel; // whichever is in front
   // a wheel wins unless the cursor sits right on a hole
   if (wheel && !(best && best.rd < 5 && best.d < wheel.d)) return wheel;
   if (best) return best;
@@ -530,19 +569,21 @@ function ring(h, scale = 1) {
 
 // Faint rings on every eyelet of a beam, so you see where a string can be threaded.
 const ringDimMat = new THREE.MeshBasicMaterial({ color: 0xf2b51c, depthTest: false, transparent: true, opacity: 0.45 });
+const eyeGeo = new THREE.TorusGeometry(GUIDE_R + 0.15, 0.62, 8, 24), eyeBigGeo = new THREE.TorusGeometry(GUIDE_R + 0.7, 0.62, 8, 28); // around the eyelet itself, as it stands
+for (const g of [eyeGeo, eyeBigGeo]) g.rotateY(Math.PI / 2);
+function ringEyelet(part, i, side, on) {
+  const m = new THREE.Mesh(on ? eyeBigGeo : eyeGeo, on ? ringMat : ringDimMat), p = guideWorld(part, i, side);
+  m.position.set(p.x, p.y, p.z);
+  setQ(m, famQuat(fam(part), part.angle));
+  m.renderOrder = on ? 11 : 10;
+  ghost.add(m);
+}
 function showEyelets(h) {
   const part = h?.part;
   if (!part || !isBeam(part)) return;
   for (let i = 0; i < part.holes; i++) for (const side of [1, -1]) {
     if (h.t === 'guide' && h.i === i && h.side === side) continue;
-    const q = guidePos(part, i, side);
-    const m = new THREE.Mesh(ringGeo, ringDimMat);
-    const p = facePoint(fam(part), q.x, q.z, part.layer, h.sgn, 0.4);
-    m.position.set(p.x, p.y, p.z);
-    setQ(m, famQuat(fam(part)));
-    m.scale.setScalar(0.5);
-    m.renderOrder = 10;
-    ghost.add(m);
+    ringEyelet(part, i, side, false);
   }
 }
 
@@ -717,7 +758,8 @@ function updateGhost(sx, sy) {
     const a = targetToAnchor(h), p = a && anchorPos(S.doc, a), again = p && sameAnchor(a, last);
     if (p) { ringTarget(h, p); ghostLabels.push({ text: stringClickText(a), pos: [p.x, p.y, p.z + 5], cls: 'ghost' }); }
     if (drawn.length) {
-      const list = p && !again ? [...drawn, a] : drawn, loose = !p && !!S.world;
+      const run = p && !again ? threading(last, a) : [], list = [...drawn, ...run], loose = !p && !!S.world;
+      if (run.length > 1) { ghostLabels[ghostLabels.length - 1].text = `${drawn.length + run.length} · passa in ${run.length} anellini`; for (const g of run) ringEyelet(S.doc.parts.find((q) => q.id === g.part), g.i, g.side, true); }
       const way = wayOf(fitSides(loose ? [...list, loosePoint(sx, sy)] : list), d.kind);
       const old = S.doc.strings.find((s) => s.id === d.replaceId) || 'new';
       view.showRoute(way.pts, stringColor({ strings: [...S.doc.strings, 'new'] }, old), loose);
@@ -808,7 +850,7 @@ function ringTarget(h, p) {
   if (h.t === 'pulley' || h.t === 'winch') {
     const w = (h.t === 'pulley' ? S.doc.pulleys : S.doc.winches).find((e) => e.id === h.id);
     ring({ ...h, sgn: view.facing(h.n, p) }, (w.r + 1.5) / HOLE());
-  } else { ring(h, h.t === 'guide' ? 0.75 : 1); showEyelets(h); }
+  } else { if (h.t === 'guide') ringEyelet(h.part, h.i, h.side, true); else ring(h); showEyelets(h); }
 }
 // ---- the way a string really runs through some points, pulleys included, as the physics sees it.
 const pointAnchor = (p) => ({ t: 'world', p: [p.x, p.y, p.z] });
@@ -1097,17 +1139,28 @@ function clickStringRaw(dbl) {
     return;
   }
   const list = S.stringDraft.anchors;
-  if (!list.length && a?.t === 'pulley') { toast('Il filo deve partire da un foro, un occhiello o un verricello.'); return; }
+  if (!list.length && a?.t === 'pulley') { toast('Il filo deve partire da un foro, un anellino o un verricello.'); return; }
   const last = list[list.length - 1];
   const again = a && sameAnchor(a, last);
   if (again && a.t === 'pulley') { if (S.world) flipSide(list, list.length - 1); else list[list.length - 1] = a; return; } // clicked the same pulley: just change side
   if (again && S.world && list.length < 2) return; // a double click on the start is no string
-  if (a && !again) list.push(a);
+  if (a && !again) { (S.stringDraft.steps ||= []).push(list.length); list.push(...threading(last, a)); }
   S.stringDraft.anchors = fitSides(list);
   const finish = dbl || again || (a && a.t === 'winch' && list.length > 1);
   if (finish) finishString();
   updateHint();
 }
+// From one eyelet of a beam to another on the same side, the string goes through all those in between.
+function threading(last, a) {
+  if (last?.t !== 'guide' || a?.t !== 'guide' || last.part !== a.part || last.side !== a.side) return [a];
+  const out = [], way = Math.sign(a.i - last.i);
+  for (let i = last.i + way; way && i !== a.i; i += way) out.push({ ...a, i });
+  return [...out, a];
+}
+// Takes back the last click, with all the eyelets it went through.
+function undoPoint() { const d = S.stringDraft, n = d.anchors.length; d.anchors.length = Math.max(0, Math.min(n - 1, d.steps?.pop() ?? n - 1)); }
+// Are you looking at somewhere the string has not just been?
+const newPoint = () => { const a = targetToAnchor(S.hover), l = S.stringDraft?.anchors; return !!a && !!l && !sameAnchor(a, l[l.length - 1]); };
 function sameAnchor(a, b) {
   if (!a || !b || a.t !== b.t) return false;
   if (a.t === 'hole') return a.part === b.part && a.i === b.i;
@@ -1571,7 +1624,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 's') { toggleSchema(); return; }
   if (k === 'backspace' && S.stringDraft) {
     // step back one point while drawing a string
-    S.stringDraft.anchors.pop();
+    undoPoint();
     if (!S.stringDraft.anchors.length && S.stringDraft.replaceId == null) S.stringDraft = null;
     updateNodes(); updateHint();
     if (lastMouse) updateGhost(lastMouse.x, lastMouse.y);
@@ -2047,7 +2100,7 @@ function anchorLabel(a) {
   const part = a.part !== undefined ? S.doc.parts.find((p) => p.id === a.part) : null;
   if (a.t === 'winch') return 'Verricello';
   if (a.t === 'pulley') { const w = S.doc.pulleys.find((e) => e.id === a.id); return `Puleggia Ø ${w ? w.r * 2 : ''}`; }
-  if (a.t === 'guide') return `Occhiello · ${part ? partLabel(part).toLowerCase() : ''}, foro ${a.i + 1}`;
+  if (a.t === 'guide') return `Anellino · ${part ? partLabel(part).toLowerCase() : ''}, foro ${a.i + 1}`;
   if (a.t === 'hole') return `Foro ${a.i + 1} · ${part ? partLabel(part).toLowerCase() : ''}`;
   if (a.t === 'pt') return part ? partLabel(part) : 'Pezzo';
   return 'Punto del terreno';
@@ -2110,6 +2163,9 @@ function updateNodes() {
   pts.forEach((p, i) => {
     if (!p) return;
     nodeList.push({ i, plus: false, p });
+    // inside a row of eyelets the string speaks for itself
+    const row = (k) => k >= 0 && k < s.anchors.length && s.anchors[k].t === 'guide' && s.anchors[k].part === s.anchors[i].part && s.anchors[k].side === s.anchors[i].side;
+    if (S.world && S.mode === 'edit' && !hand && !S.nodeDrag && s.anchors?.[i]?.t === 'guide' && row(i - 1) && row(i + 1)) return;
     nodeLabels.push({ text: String(i + 1), pos: [p.x, p.y, p.z], cls: 'node' + (i === (hand ? (hand.plus ? null : hand.i) : s.hot ?? S.nodeHot ?? S.nodeSel) ? ' sel' : '') });
     if (on[i] && on[i].d > 2) lead.push(new THREE.Vector3(p.x, p.y, p.z), new THREE.Vector3(raw[i].x, raw[i].y, raw[i].z));
   });
@@ -2204,7 +2260,7 @@ function endNode(keep = true) {
 function endNodeDrag() {
   const d = S.nodeDrag;
   if (endNode() || d.moved) return;
-  if (d.plus) toast('Trascina il + su un foro, un occhiello o una puleggia: il filo passerà da lì.');
+  if (d.plus) toast('Trascina il + su un foro, un anellino o una puleggia: il filo passerà da lì.');
   else S.nodeSel = S.nodeSel === d.i ? null : d.i;
   updateNodes();
   renderInspector();
@@ -2255,7 +2311,8 @@ function stringClickText(a) {
   if (sameAnchor(a, last)) return a.t === 'pulley' ? (S.world ? 'Ora guarda dove prosegue' : 'Cambia il lato della puleggia') : S.world && n < 3 ? 'Ora guarda dove arriva' : 'Clic: il filo finisce qui';
   if (a.t === 'winch') return `${n} · finisce sul verricello`;
   if (a.t === 'pulley') return `${n} · gira attorno alla puleggia${S.world ? '' : ' da questo lato'}`;
-  if (a.t === 'guide') return `${n} · passa nell'occhiello`;
+  if (a.t === 'guide') return `${n} · passa nell'anellino`;
+  if (a.t === 'world') return `${n} · legato al prato`;
   return `${n} · passa da qui${S.world ? '' : ' (doppio clic: finisce qui)'}`;
 }
 
@@ -3038,7 +3095,7 @@ function renderInspector() {
     if (sim) info('Lunghezza', `${fmt(sim.tendonLength(o.id) * 1000, 1)} mm`).dataset.len = o.id;
     if (S.mode === 'run' && S.sim) info('Tensione', `${fmt(S.sim.tension(o.id), 2)} N`);
     const count = (...t) => o.anchors.filter((a) => t.includes(a.t)).length;
-    const parts = [[count('guide'), 'occhiell', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
+    const parts = [[count('guide'), 'anellin', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
     add('<h3 class="sub">Percorso</h3>');
     const ol = add('<ol class="path"></ol>');
     o.anchors.forEach((a, i) => {
@@ -3051,7 +3108,7 @@ function renderInspector() {
       li.onclick = (e) => { if (e.target.classList.contains('px')) { S.nodeHot = null; removeNode(i); return; } S.nodeSel = S.nodeSel === i ? null : i; updateNodes(); renderInspector(); };
       ol.appendChild(li);
     });
-    if (editable) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, occhiello o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
+    if (editable) add('<p class="empty">Nella scena: <b>trascina un numero</b> su un altro foro, anellino o puleggia per spostare quel punto. <b>Trascina un +</b> per far passare il filo da un punto nuovo. <b>Clic destro</b> su un numero lo toglie.</p>');
     const rb = add(`<button ${editable ? '' : 'disabled'}>Rifai il percorso da capo</button>`);
     rb.title = 'Riclicca i punti da cui passa: il filo tiene nome e impostazioni';
     rb.onclick = () => { setTool('string'); S.stringDraft = { kind: o.kind, anchors: [], replaceId: o.id }; updateHint(); };
@@ -3196,7 +3253,7 @@ const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin,
 const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
-  finishString, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
+  finishString, undoPoint, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: (c) => newProject(challengeDoc(c), 'Sfida: ' + c.name),
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
@@ -3233,6 +3290,7 @@ function frame(now) {
         const T = tensions[s.id] ?? 0;
         const motorized = s.anchors.some((a) => a.t === 'winch');
         if (!motorized && s.kind !== 'elastic' && s.id !== S.selected) continue;
+        if (S.world && T < 0.05) continue; // a loose string is there to be seen
         const mid = pts[Math.floor(pts.length / 2)];
         labels.push({ text: T < 0.005 ? 'lasco' : `${fmt(T, 2)} N`, pos: [mid[0], mid[1] - 4, mid[2]], cls: T < 0.005 ? 'slack' : T >= (s.fmaxRef ?? 10) * 0.98 ? 'warn' : '' });
       }

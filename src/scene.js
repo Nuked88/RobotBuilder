@@ -13,6 +13,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { SUN, Finish, mirror, uni } from './look.js';
 import { softBox, moved, Solid, canvas, texture, relief } from './shapes.js';
+import { Cord, CORD_R, ease, coil, reelOn, lengthOf, setThin } from './cord.js';
 
 // [finishing passes, share of the screen's sharpness, size of the shadow map]
 const LEVELS = [[2, 1, 3072], [1, 0.9, 2048], [0, 0.85, 1536], [0, 0.65, 1024], [0, 0.5, 1024]];
@@ -852,9 +853,60 @@ export class View {
       line.userData.pts = pts;
       this.updateMarks(s, line, pts, style.color, T, sim);
       line.visible = this.muted !== s.id;
-      if (!line.visible) for (const o of [xray, ...['marks', 'arrow', 'dots', 'slide'].map((k) => line.userData[k])]) if (o) o.visible = false;
+      const cord = this.fp && !this.schema;
+      if (!line.visible || cord) for (const o of [xray, ...['marks', 'arrow', 'dots', 'slide'].map((k) => line.userData[k])]) if (o) o.visible = false;
+      if (cord) { this.dressCord(s, line, pts, T, sim); line.visible = false; }
+      else if (line.userData.cord) line.userData.cord.visible = false;
     }
-    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.userData.cord?.remove(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+  }
+
+  // In the world a string is a cord (cord.js): wound on the drum of its winch, round where it bends,
+  // hanging in a curve when it is loose. When it finds another way all of a sudden, it gets there in a moment
+  // instead of jumping.
+  dressCord(s, line, pts, T, sim) {
+    const ud = line.userData, doc = this.doc, spring = s.kind === 'elastic', v = new THREE.Vector3(), q = new THREE.Quaternion();
+    const cord = (ud.cord ||= new Cord(this.overlay, { plain: spring })), look = (ud.look ||= {});
+    cord.visible = line.visible;
+    if (!cord.visible) return;
+    const x = T === undefined || !sim ? 0 : Math.min(1, T / (s.fmaxRef || 10)), hot = Math.max(0, (x - 0.55) / 0.45);
+    cord.material.color.set(stringColor(doc, s)).lerp(HOT, hot * hot);
+    cord.material.emissive.set(this.selectedId === s.id || this.hoverString === s.id ? 0x4a4a4a : 0x000000);
+    const L = lengthOf(pts);
+    if (!sim || !look.whole) look.whole = L;
+    let path = pts, from = 0;
+    for (const end of [0, 1]) {
+      const a = s.anchors[end ? s.anchors.length - 1 : 0], w = a?.t === 'winch' && doc.winches.find((o) => o.id === a.id), o = w && this.objects.get(w.id)?.group;
+      if (!o) continue;
+      const c = o.getWorldPosition(v).toArray(), n = new THREE.Vector3(0, -1, 0).applyQuaternion(o.getWorldQuaternion(q)).toArray(), r = w.r + CORD_R * 0.8;
+      const wound = Math.max(0.6, Math.min(5, 1.6 + (sim ? (look.whole - L) / (2 * Math.PI * r) : 0)));
+      if (end) path = reelOn([...path].reverse(), c, n, r, s.wind === -1 ? 1 : -1, wound).reverse(); else { path = reelOn(path, c, n, r, s.wind === -1 ? 1 : -1, wound); from = 1; }
+    }
+    let way = this.settleCord(look, ease(path, pts.loose), sim);
+    if (spring) {
+      const turns = look.whole / 2.6;
+      if (pts.loose) way = coil(way, turns);
+      else { const out = [path[0]]; for (let i = 1; i < path.length; i++) { const l = lengthOf([path[i - 1], path[i]]); if (l > 5) out.push(...coil([path[i - 1], path[i]], Math.max(2, Math.round((turns * l) / L))).slice(1)); else out.push(path[i]); } way = out; }
+    }
+    cord.lay(way, { radius: spring ? 0.34 : CORD_R, from: from ? -lengthOf(way) : 0 });
+  }
+  settleCord(look, way, sim) {
+    const N = 40, at = [0]; for (let i = 1; i < way.length; i++) at.push(at[i - 1] + Math.hypot(way[i][0] - way[i - 1][0], way[i][1] - way[i - 1][1], way[i][2] - way[i - 1][2]));
+    const L = at[at.length - 1] || 1, now = new Float32Array(3 * (N + 1)), t = performance.now();
+    for (let i = 0, k = 1; i <= N; i++) { const s = (L * i) / N; while (k < way.length - 1 && at[k] < s) k++; const f = Math.min(1, (s - at[k - 1]) / (at[k] - at[k - 1] || 1)); for (let c = 0; c < 3; c++) now[3 * i + c] = way[k - 1][c] + (way[k][c] - way[k - 1][c]) * f; }
+    const was = look.at, off = look.off, dt = t - (look.t || 0), sum = (a, b, i) => Math.hypot(a[3 * i] - b[3 * i], a[3 * i + 1] - b[3 * i + 1], a[3 * i + 2] - b[3 * i + 2]);
+    look.at = now; look.t = t;
+    if (!sim || !was || dt > 250) { look.off = null; return way; }
+    let jump = 0; for (let i = 1; i < N; i++) jump = Math.max(jump, sum(now, was, i));
+    if (off) { const k = Math.exp(-dt / 70); for (let i = 0; i < off.length; i++) off[i] *= k; }
+    if (jump > 2.5 + 2.5 * Math.max(sum(now, was, 0), sum(now, was, N))) { // it went another way: start from where it was seen
+      const o = (look.off = off || new Float32Array(3 * (N + 1)));
+      for (let i = 0; i <= N; i++) for (let c = 0; c < 3; c++) o[3 * i + c] += was[3 * i + c] - now[3 * i + c];
+    }
+    const o = look.off;
+    if (!o) return way;
+    if (o.every((v) => Math.abs(v) < 0.05)) { look.off = null; return way; }
+    return way.map((p, i) => { const f = (at[i] / L) * N, k = Math.min(N - 1, Math.floor(f)), g = f - k, e = Math.min(1, 6 * Math.min(at[i], L - at[i]) / L); return p.map((v, c) => v + e * (o[3 * k + c] * (1 - g) + o[3 * k + 3 + c] * g)); });
   }
 
   // The way a string is about to run, before you click: `pts` in mm, drawn like a real one. With
@@ -868,11 +920,23 @@ export class View {
       return l;
     });
     this.routes ||= [make(), make()];
+    if (this.fp) { // held in your hand: what is laid already, and the end that hangs from you to it
+      this.drafts ||= [new Cord(this.overlay, { opacity: 0.92 }), new Cord(this.overlay, { opacity: 0.75 })];
+      const n = pts?.length || 0, laid = loose ? pts?.slice(0, n - 1) : pts;
+      for (const [k, on] of [[0, laid?.length > 1], [1, loose && n > 1]]) { this.drafts[k].visible = !!on; if (on) this.drafts[k].material.color.set(color); }
+      if (laid?.length > 1) this.drafts[0].lay(ease(laid, false));
+      if (loose && n > 1) {
+        const [a, b] = [pts[n - 2], pts[n - 1]], L = lengthOf([a, b]), sag = Math.min(12, L * 0.14), hang = [];
+        for (let i = 0; i <= 14; i++) { const t = i / 14, p = a.map((v, c) => v + (b[c] - v) * t); p[2] = Math.max(Math.min(FLOOR.z + CORD_R, p[2]), p[2] - 4 * sag * t * (1 - t)); hang.push(p); }
+        this.drafts[1].lay(hang);
+      }
+    } else if (this.drafts) for (const d of this.drafts) d.visible = false;
     const cut = loose ? (pts?.length || 0) - 1 : pts?.length || 0;
     [pts?.slice(0, cut), loose ? pts?.slice(cut - 1) : null].forEach((list, k) => {
       for (const l of this.routes[k]) {
         l.visible = !!list && list.length > 1;
         if (!l.visible) continue;
+        if (this.fp) { l.visible = l.material.depthTest === false && !k; if (!l.visible) continue; } // only where something hides it
         if (l.geometry.attributes.instanceStart?.count !== list.length - 1) { l.geometry.dispose(); l.geometry = new LineGeometry(); }
         l.geometry.setPositions(list.flat());
         l.material.color.set(color);
@@ -1068,6 +1132,9 @@ export class View {
     if (this.camAnim) this.stepCamAnim();
     else if (!this.fp) this.controls.update();
     if (this.fp) { // what you hold is drawn last, over everything
+      setThin((1.5 * Math.tan(((this.persp.fov / 2) * Math.PI) / 180)) / this.size.h);
+      // while you work on strings you see them through the pieces too
+      for (const [id, l] of this.stringLines) if (l.userData.cord) { l.userData.xray.visible = l.userData.cord.visible && !!(this.peek || this.selectedId === id); l.userData.xray.material.opacity = 0.4; }
       const h = this.hand;
       if (h) h.scene.environment = this.scene.environment;
       this.finish.render(this.scene, this.camera, h && (() => { const r = this.renderer; r.autoClear = false; r.clearDepth(); r.render(h.scene, h.camera); r.autoClear = true; }));
@@ -1139,7 +1206,8 @@ export class View {
       const pts = line.userData.pts || [];
       if (this.fp) { // up close: a string is hit when the ray passes near it and nothing is in front
         const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3(), front = hits[0]?.object.userData.id;
-        const hide = deep && front !== undefined && this.doc.strings.some((s) => s.id === id && s.anchors.some((x) => x.id === front)) ? 9 : 1.5;
+        const own = deep && front !== undefined && this.doc.strings.find((s) => s.id === id)?.anchors;
+        const hide = !own ? 1.5 : own.some((x) => x.id === front) ? 9 : own.some((x) => x.t === 'guide' && x.part === front) ? 4 : 1.5; // inside an eyelet the ring is in front
         for (let i = 0; i + 1 < pts.length; i++) {
           const d2 = rc.ray.distanceSqToSegment(a.set(...pts[i]), b.set(...pts[i + 1]), q);
           const dist = q.distanceTo(rc.ray.origin);
@@ -1213,6 +1281,7 @@ function segDist(px, py, a, b) {
 }
 
 export const STRING_COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#c2255c', '#7048e8', '#0c8599', '#e67700', '#5c940d', '#d6336c', '#3b5bdb'];
+const HOT = new THREE.Color('#ff2a12'); // a string about to give all it has
 export const stringColor = (doc, s) => STRING_COLORS[Math.max(0, doc.strings.indexOf(s)) % STRING_COLORS.length];
 
 // Colour and width of a string: its own colour while building and in the schematic view,

@@ -8,7 +8,7 @@
 //  - loose, it is a chain of beads that falls, drags along the ground and lies on things.
 // Everything is in metres. Pieces are simple solids in their own frame; `space` holds, for each body,
 // position (3 numbers) and rotation matrix (9), laid out as in MuJoCo.
-import { P, BEAM_W, isBeam, isServo, servoLocalBox, wheelAxis, rampCorners, partPose, FLOOR } from './model.js';
+import { P, BEAM_W, HOLE_R, isBeam, isServo, servoLocalBox, wheelAxis, rampCorners, partPose, holeWorld, wheelWorld, anchorPos, fam, famDir, NVEC, FLOOR } from './model.js';
 
 export const THICK = 0.0006;   // half the thickness of a string
 const SHY = 0.00006;           // a string that merely skims a face does not touch it
@@ -16,17 +16,23 @@ const GRIP = 0.3;              // friction, sideways only: along its own length 
 const CAP = 0.0005;            // how far a bend slides in one go
 const DETOUR = 0.006;          // a string runs into things little by little: a bend that costs more is a mistake
 const STEP = 0.0008;           // how far a loose end of a detour is drawn in at a time
-const BEAD = 0.0045, MAX_BEADS = 90;
+const BEAD = 0.0038, MAX_BEADS = 100;
+const BEND = 0.3;              // a cord does not fold in two: how hard it resists
 const GROUND = FLOOR.z / 1000;
 
 // ------------------------------------------------------------------ solids
 // kinds: 0 box (half sizes h), 1 round (radius r, half length h[0], along axis k), 2 ball (radius r),
-// 3 wedge (convex outline in the plane u, v; half width h[0] along axis k)
+// 3 convex outline in the plane u, v (corners in order), half width h[0] along axis k
+const convex = (q) => (q.reduce((A, a, i) => { const b = q[(i + 1) % q.length]; return A + a[0] * b[1] - a[1] * b[0]; }, 0) < 0 ? q.reverse() : q); // corners in order, the inside on the left
 export function solidsOf(part) {
   const m = (v) => v / 1000, s = (o) => ({ part: part.id, beam: isBeam(part), ...o });
   const done = (list) => list.map((o, i) => { o.key = `${part.id}/${i}`; o.bound = o.kind === 0 ? Math.hypot(...o.h) : o.kind === 1 ? Math.hypot(o.r, o.h[0]) : o.kind === 2 ? o.r : Math.max(...o.out.map((q) => Math.hypot(q[0], q[1], o.h[0]))); return o; });
   if (isServo(part)) { const b = servoLocalBox(part); return done([s({ kind: 0, c: b.c.map(m), h: b.h.map(m) })]); }
-  if (isBeam(part)) { const L = (part.holes - 1) * P; return done([s({ kind: 0, c: [m(L / 2), 0, 0], h: [m(L / 2 + BEAM_W / 2), m(BEAM_W / 2), m(BEAM_W / 2)] })]); }
+  if (isBeam(part)) { // with its round ends
+    const L = (part.holes - 1) * P, r = BEAM_W / 2 + 0.3, out = [];
+    for (const [x, from] of [[L / 2, 0], [-L / 2, Math.PI]]) for (let i = -2; i <= 2; i++) { const f = from + (i * Math.PI) / 4; out.push([m(r * Math.sin(f)), m(x + r * Math.cos(f))]); }
+    return done([s({ kind: 3, k: 1, c: [m(L / 2), 0, 0], out: convex(out), h: [m(BEAM_W / 2)], holes: part.holes })]);
+  }
   const c = part.s.map((n) => m(((n - 1) * P) / 2)), h = part.s.map((n) => m((n * P) / 2 - 0.05));
   if (part.toy === 'ball') return done([s({ kind: 2, c, r: h[0] })]);
   if (part.toy === 'skittle') return done([s({ kind: 1, k: 2, c: [0.004, 0.004, 0.00505], r: 0.0062, h: [0.009] }), s({ kind: 1, k: 2, c: [0.004, 0.004, 0.021], r: 0.0042, h: [0.007] })]);
@@ -35,9 +41,8 @@ export function solidsOf(part) {
     const k = 3 - part.ramp.rise.findIndex(Boolean) - part.ramp.top.findIndex(Boolean), u = (k + 1) % 3, v = (k + 2) % 3;
     const q = rampCorners(part).filter((_, i) => i % 2 === 0).map((e) => [m(e[u]), m(e[v])]);
     const mid = [0, 1].map((i) => (q[0][i] + q[1][i] + q[2][i]) / 3), out = q.map((e) => [e[0] - mid[0], e[1] - mid[1]]);
-    if ((out[1][0] - out[0][0]) * (out[2][1] - out[0][1]) - (out[1][1] - out[0][1]) * (out[2][0] - out[0][0]) < 0) out.reverse();
     const cc = [0, 0, 0]; cc[k] = c[k]; cc[u] = mid[0]; cc[v] = mid[1];
-    return done([s({ kind: 3, k, c: cc, out, h: [h[k]] })]);
+    return done([s({ kind: 3, k, c: cc, out: convex(out), h: [h[k]] })]);
   }
   return done([s({ kind: 0, c, h })]);
 }
@@ -64,8 +69,8 @@ function near(s, x, y, z) {
   else {
     d2 = -Infinity;
     let on = Infinity, cu = 0, cv = 0;
-    for (let i = 0; i < 3; i++) {
-      const a = s.out[i], b = s.out[(i + 1) % 3], eu = b[0] - a[0], ev = b[1] - a[1], L = Math.sqrt(eu * eu + ev * ev), e = ((pu - a[0]) * ev - (pv - a[1]) * eu) / L;
+    for (let i = 0, n = s.out.length; i < n; i++) {
+      const a = s.out[i], b = s.out[(i + 1) % n], eu = b[0] - a[0], ev = b[1] - a[1], L = Math.sqrt(eu * eu + ev * ev), e = ((pu - a[0]) * ev - (pv - a[1]) * eu) / L;
       if (e > d2) { d2 = e; nu = ev / L; nv = -eu / L; }
       const t = Math.max(0, Math.min(1, ((pu - a[0]) * eu + (pv - a[1]) * ev) / (L * L))), qu = pu - a[0] - eu * t, qv = pv - a[1] - ev * t, q = Math.sqrt(qu * qu + qv * qv);
       if (q < on) { on = q; cu = qu; cv = qv; }
@@ -103,8 +108,8 @@ function cross(s, a, b) {
     const k = s.k, u = (k + 1) % 3, v = (k + 2) % 3, pu = E[u], pv = E[v], du = F[u], dv = F[v];
     ok = slab(E[k], F[k], s.h[0] - SHY);
     if (ok && s.kind === 1) { const r = s.r - SHY; ok = disc(du * du + dv * dv, pu * du + pv * dv, pu * pu + pv * pv - r * r); }
-    else if (ok) for (let i = 0; i < 3 && ok; i++) {
-      const e = s.out[i], f = s.out[(i + 1) % 3], eu = f[0] - e[0], ev = f[1] - e[1], L = Math.hypot(eu, ev);
+    else if (ok) for (let i = 0, n = s.out.length; i < n && ok; i++) {
+      const e = s.out[i], f = s.out[(i + 1) % n], eu = f[0] - e[0], ev = f[1] - e[1], L = Math.hypot(eu, ev);
       const x = ((pu - e[0]) * ev - (pv - e[1]) * eu) / L + SHY, w = (du * ev - dv * eu) / L; // x + w t < 0
       if (Math.abs(w) < 1e-12) ok = x < 0; else { const t = -x / w; if (w > 0) t1 = Math.min(t1, t); else t0 = Math.max(t0, t); ok = t0 < t1; }
     }
@@ -124,9 +129,9 @@ function edgesOf(s) {
   const at = (...on) => { const v = [0, 0, 0]; for (const [k, x] of on) v[k] += x; return v; };
   if (s.kind === 0) for (let k = 0; k < 3; k++) { const u = (k + 1) % 3, v = (k + 2) % 3; for (const a of [-1, 1]) for (const b of [-1, 1]) add(at([k, -s.h[k]], [u, a * s.h[u]], [v, b * s.h[v]]), at([k, 1]), 2 * s.h[k], unit(at([u, a], [v, b]))); }
   if (s.kind === 3) {
-    const k = s.k, u = (k + 1) % 3, v = (k + 2) % 3, side = [0, 1, 2].map((i) => { const a = s.out[i], b = s.out[(i + 1) % 3]; return unit([b[1] - a[1], a[0] - b[0]]); });
-    for (let i = 0; i < 3; i++) {
-      const a = s.out[i], b = s.out[(i + 1) % 3], m = side[i], w = side[(i + 2) % 3];
+    const k = s.k, u = (k + 1) % 3, v = (k + 2) % 3, many = s.out.length, side = s.out.map((a, i) => { const b = s.out[(i + 1) % many]; return unit([b[1] - a[1], a[0] - b[0]]); });
+    for (let i = 0; i < many; i++) {
+      const a = s.out[i], b = s.out[(i + 1) % many], m = side[i], w = side[(i + many - 1) % many];
       add(at([k, -s.h[0]], [u, a[0]], [v, a[1]]), at([k, 1]), 2 * s.h[0], unit(at([u, m[0] + w[0]], [v, m[1] + w[1]])));
       for (const e of [-1, 1]) add(at([k, e * s.h[0]], [u, a[0]], [v, a[1]]), unit(at([u, b[0] - a[0]], [v, b[1] - a[1]])), Math.hypot(b[0] - a[0], b[1] - a[1]), unit(at([u, m[0]], [v, m[1]], [k, e])));
     }
@@ -183,7 +188,67 @@ function* pairs(parts, line, more) {
     }
   }
 }
-export function struck(parts, line) { for (const q of pairs(parts.filter((p) => !isBeam(p)), line, 0)) if (cross(q.s, q.a, q.b) && (HIT[1] - HIT[0]) * q.L > 0.0002) return true; return false; }
+export function struck(parts, line) { for (const q of pairs(parts, line, 0)) if (cross(q.s, q.a, q.b) && (HIT[1] - HIT[0]) * q.L > 0.0002 && !threads(q.s, q.a, q.b)) return true; return false; }
+// Does the line a-b (piece's frame) go through a beam by one of its holes?
+function threads(s, a, b) {
+  if (!s.beam) return false;
+  const d = b[1] - a[1], h = s.h[0]; if (Math.abs(d) < h) return false;
+  const at = [-h, h].map((y) => { const t = Math.max(0, Math.min(1, (y - a[1]) / d)); return [a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t]; });
+  const i = Math.round((at[0][0] + at[1][0]) / 2 / (P / 1000));
+  return i >= 0 && i < s.holes && at.every((q) => Math.hypot(q[0] - (i * P) / 1000, q[1]) < (HOLE_R - 0.2) / 1000);
+}
+
+// A string tied in the hole of a beam comes out of it at the front or at the back, and one that only goes
+// through goes in on one side and out on the other: whichever way is shorter and free. For each point of
+// the string, null or the places (mm) it passes, one or two, in order.
+export const MOUTH = BEAM_W / 2 + THICK * 1000 + 0.2;
+export function passages(doc, anchors) {
+  const byId = new Map(doc.parts.map((p) => [p.id, p])), wheel = new Map([...doc.pulleys, ...doc.winches].map((w) => [w.id, w])), arr = (p) => [p.x, p.y, p.z];
+  const beam = (a) => { const p = a.t === 'hole' && byId.get(a.part); return p && isBeam(p) ? p : null; };
+  if (!anchors.some(beam)) return anchors.map(() => null);
+  const solids = doc.parts.flatMap((part) => { const S = still(part); return solidsOf(part).map((s) => { const c = toWorld(S, 0, s.c, [0, 0, 0]); return { S, s, c }; }); });
+  const hits = (p, q) => { // how many pieces are in the way
+    const P0 = p.map((v) => v / 1000), Q0 = q.map((v) => v / 1000), d = Q0.map((v, k) => v - P0[k]), L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1e-12, a = [0, 0, 0], b = [0, 0, 0];
+    let n = 0;
+    for (const { S, s, c } of solids) {
+      const t = Math.max(0, Math.min(1, ((c[0] - P0[0]) * d[0] + (c[1] - P0[1]) * d[1] + (c[2] - P0[2]) * d[2]) / L2));
+      if (Math.hypot(P0[0] + d[0] * t - c[0], P0[1] + d[1] * t - c[1], P0[2] + d[2] * t - c[2]) > s.bound) continue;
+      toLocal(S, 0, P0, a); toLocal(S, 0, Q0, b);
+      if (cross(s, a, b) && (HIT[1] - HIT[0]) * Math.sqrt(L2) > 0.0002 && !threads(s, a, b)) n++;
+    }
+    return n;
+  };
+  const within = (p) => { const w = p.map((v) => v / 1000), l = [0, 0, 0]; return solids.some(({ S, s }) => near(s, ...toLocal(S, 0, w, l)) < 0); };
+  // the ways to pass each point
+  const ways = anchors.map((a, k) => {
+    const part = beam(a);
+    if (!part) {
+      const w = a.t === 'pulley' ? wheel.get(a.id) : null, at = w ? arr(wheelWorld(w)).map((v, i) => v + famDir(fam(w), a.sx, a.sz)[i] * w.r) : anchorPos(doc, a) && arr(anchorPos(doc, a));
+      return at ? [{ in: at, out: at, via: null, more: 0 }] : null;
+    }
+    const c = arr(holeWorld(part, a.i)), N = NVEC[fam(part)], free = [1, -1].filter((s) => !within(c.map((v, i) => v + N[i] * s * P))), at = (s) => c.map((v, i) => v + N[i] * s * MOUTH);
+    if (!free.length) return [{ in: c, out: c, via: null, more: 0 }];
+    const once = free.map((s) => ({ in: at(s), out: at(s), via: [at(s)], more: k && k < anchors.length - 1 ? 6 : 0 }));
+    if (!k || k === anchors.length - 1 || free.length < 2) return once;
+    return [...[1, -1].map((s) => ({ in: at(s), out: at(-s), via: [at(s), at(-s)], more: 0 })), ...once];
+  });
+  // the shortest of them all, going round a piece counted as a few millimetres more
+  let best = null;
+  const trail = [];
+  ways.forEach((list, k) => {
+    if (!list) { trail.push(null); return; }
+    const now = list.map((w) => {
+      if (!best) return { cost: w.more, from: -1 };
+      let m = null; best.list.forEach((b, j) => { const cost = best.at[j].cost + w.more + Math.hypot(...b.out.map((v, i) => v - w.in[i])) + 12 * hits(b.out, w.in); if (!m || cost < m.cost - 1e-6) m = { cost, from: j }; });
+      return m;
+    });
+    best = { list, at: now }; trail.push(best);
+  });
+  const out = anchors.map(() => null);
+  let j = best ? best.at.reduce((m, q, i) => (q.cost < best.at[m].cost - 1e-6 ? i : m), 0) : -1;
+  for (let k = trail.length - 1; k >= 0 && j >= 0; k--) if (trail[k]) { out[k] = trail[k].list[j].via; j = trail[k].at[j].from; }
+  return out;
+}
 export function around(parts, line, mm) { const out = new Set(); for (const q of pairs(parts, line, mm / 1000)) out.add(q.part); return [...out]; }
 
 // ------------------------------------------------------------------ frames
@@ -401,7 +466,7 @@ export class Leg {
     this.via = []; this.skip.clear();
     const inside = (s, w) => { toLocal(S, s.f, w, TA); return near(s, TA[0], TA[1], TA[2]) < -0.0003; };
     const hits = (s, p, q) => { toLocal(S, s.f, p, TA); toLocal(S, s.f, q, TB); return cross(s, TA, TB) && (HIT[1] - HIT[0]) * dist(p, q) > 0.0002; };
-    for (const s of S.solids) if (inside(s, this.a) || inside(s, this.b) || (s.beam && hits(s, this.a, this.b))) this.skip.add(s.key);
+    for (const s of S.solids) if (inside(s, this.a) || inside(s, this.b) || (s.beam && hits(s, this.a, this.b) && threads(s, toLocal(S, s.f, this.a, TA), toLocal(S, s.f, this.b, TB)))) this.skip.add(s.key);
     this.gather(S, 0.002);
     const wall = this.close.filter((s) => hits(s, this.a, this.b));
     if (!wall.length) return true;
@@ -474,6 +539,13 @@ class Chain {
         if (wb) { x[b] -= dx * f; x[b + 1] -= dy * f; x[b + 2] -= dz * f; }
       }
       if (it % 3 !== 0) continue;
+      for (let a = 0; a + 6 <= last; a += 3) { // every bead keeps its distance from the next but one
+        const b = a + 6, dx = x[b] - x[a], dy = x[b + 1] - x[a + 1], dz = x[b + 2] - x[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-9;
+        if (d > 1.75 * link) continue;
+        const f = ((d - 1.75 * link) / d) * BEND * 0.5;
+        if (a) { x[a] += dx * f; x[a + 1] += dy * f; x[a + 2] += dz * f; }
+        if (b < last) { x[b] -= dx * f; x[b + 1] -= dy * f; x[b + 2] -= dz * f; }
+      }
       for (let i = 3; i < last; i += 3) {
         if (x[i + 2] < GROUND + THICK) { x[i + 2] = GROUND + THICK; if (it === 9) for (let c = 0; c < 2; c++) x[i + c] -= (x[i + c] - o[i + c]) * 0.35; }
         for (const s of leg.close) {

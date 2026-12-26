@@ -460,7 +460,7 @@ export function createWorld(api) {
     const here = w.step && guideAim();
     if (here) label(item().tool === 'string' ? 'Clic per legarlo qui' : 'Clic per posarlo qui', 'ok');
     else if (!spin && S.strand) label(`${aim.name} · ${S.strand.plus ? 'un punto nuovo qui' : `punto ${S.strand.i + 1}${S.strand.off ? ', non tocca la puleggia' : ''}`}`, S.strand.off ? 'warn' : '');
-    else if (!spin) label(aim && !S.rimDraft ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
+    else if (!spin) label(aim && !S.rimDraft && !(S.hover && S.tool === 'string' && !running()) ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
     // the cells of the ground around where you are aiming
     const g = !running() && !w.step && item().tool !== 'select' && !S.draw ? view.pickSurface(cx(), cy()) : null;
     patch.visible = g?.surface === 'floor' && g.distance < 420;
@@ -734,6 +734,9 @@ export function createWorld(api) {
     else if (S.draw && !pr.second && held) { // pressed on a hole, looked elsewhere, let go: the beam goes from one to the other
       api.updateGhost(cx(), cy()); api.onClick(cx(), cy());
       S.draw = null; afterBuild(pr.n);
+    } else if (S.stringDraft && held) { // the same with a string: from the point you pressed to the one you let go on
+      api.updateGhost(cx(), cy());
+      if (api.newPoint()) { const pts = S.stringDraft.anchors.length; api.onClick(cx(), cy()); if (!S.stringDraft) { useItem(); afterBuild(pr.n); strung(); } else if (S.stringDraft.anchors.length > pts) sound('pick'); }
     }
     drawTip();
   }
@@ -750,7 +753,7 @@ export function createWorld(api) {
     else if (S.carry) { api.carry.cancel(); cues.clear(); press = null; useItem(); sound('pop'); }
     else if (S.blockDraft || S.rimDraft) { S.blockDraft = S.rimDraft = null; press = null; }
     else if (S.draw) S.draw = null;
-    else if (S.stringDraft) { S.stringDraft.anchors.pop(); if (!S.stringDraft.anchors.length) S.stringDraft = null; api.updateNodes(); }
+    else if (S.stringDraft) { api.undoPoint(); if (!S.stringDraft.anchors.length) S.stringDraft = null; api.updateNodes(); }
     else return false;
     api.updateGhost(cx(), cy()); drawTip();
     return true;
@@ -1088,7 +1091,7 @@ export function createWorld(api) {
       el.innerHTML = '';
       const list = barMotors();
       for (const m of list) { const d = document.createElement('div'); d.className = 'wm'; d.innerHTML = `<b></b><span></span><i><u></u></i><small>${m.keys.map((k) => (k ? `<kbd data-k="${k}">${letter(k)}</kbd>` : '')).join('')}${m.snap ? 'scatta' : ''}</small>`; d.querySelector('b').textContent = m.name; el.appendChild(d); }
-      if (!list.length && !ride.on) el.innerHTML = '<div class="wm none">Nessun motore: monta un servo e metti una trave sul suo albero</div>';
+      if (!list.length && !ride.on && !S.doc.strings.length && !S.doc.parts.some((p) => p.toy)) el.innerHTML = '<div class="wm none">Nessun motore: monta un servo e metti una trave sul suo albero</div>';
       drawMotors(); return;
     }
     el.innerHTML = (w.step ? `<div class="ws step on"><img alt="" src="${icons.get(w.step)}"></div>` : '') + bar.map((k, i) => `<div class="ws${i === w.slot && !w.step ? ' on' : ''}${i === HAND ? ' palm' : ''}"><img alt="" src="${icons.get(k)}"><kbd>${(i + 1) % 10}</kbd></div>`).join('');
@@ -1571,6 +1574,7 @@ export function createWorld(api) {
     // the light follows you, on a coarse grid so shadows do not shimmer
     const gx = Math.round(w.pos.x / 40) * 40, gy = Math.round(w.pos.y / 40) * 40;
     view.shine(gx, gy);
+    view.peek = !running() && w.state === 'play' && (item().tool === 'string' || !!S.nodeDrag || !!S.strand);
     if (w.state === 'play' && now - ghostT > 33) {
       ghostT = now;
       showAim();

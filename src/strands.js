@@ -7,6 +7,7 @@ import { Leg, solidsOf } from './rope.js';
 
 const SLACK = 0.001; // a string this much longer than its way (m) hangs loose
 const EVERY = 0.001; // how often strings look around (s)
+const SHORT = 0.03;  // on one piece, longer stretches than this can hang all the same
 const EASE = 0.02;   // how fast a string takes back what it was lent (m/s)
 
 export class Strands {
@@ -42,6 +43,8 @@ export class Strands {
       r.items = [r.info.legs[0].from, ...r.info.legs.map((l) => l.to)].map((name) => (name.startsWith('pul') ? { geom: id('mjOBJ_GEOM', name) } : { site: id('mjOBJ_SITE', name) }));
       r.ends = r.info.legs.map((l) => ({ before: l.before, home: id('mjOBJ_SITE', l.home), spare: l.spare.map((n) => id('mjOBJ_SITE', n)) }));
       r.base = r.items.map((i) => (i.geom !== undefined ? model.geom_bodyid[i.geom] : model.site_bodyid[i.site]));
+      // between two rings of the same piece a string has no room to hang: that stretch goes with the piece
+      r.legs.forEach((l, i) => { l.fixed = r.base[i] === r.base[i + 1] && (l.fixed ?? true); });
       r.room = (t + 1 < model.ntendon ? model.ten_J_rowadr[t + 1] : model.nJten) - model.ten_J_rowadr[t];
       r.home = r.ends.map((e) => ({ body: model.site_bodyid[e.home], pos: Array.from(model.site_pos.subarray(3 * e.home, 3 * e.home + 3)) }));
       for (const e of r.ends) for (const s of e.spare) model.site_sameframe[s] = 0;
@@ -171,17 +174,20 @@ export class Strands {
     if (any) this.apply();
   }
 
-  loosen(r, rest) {
-    const L = r.legs.map((l) => l.length()), more = Math.max(0, rest - L.reduce((a, b) => a + b, 0)), w = L.map((v) => v * v), W = w.reduce((a, b) => a + b, 0) || 1;
-    r.legs.forEach((l, i) => l.loosen(L[i] + (more * w[i]) / W));
+  loosen(r, whole) {
+    const free = r.legs.filter((l) => !l.fixed || l.length() > SHORT);
+    if (!free.length) return;
+    r.free = free;
+    const L = free.map((l) => l.length()), rest = whole - r.legs.reduce((s, l) => s + (free.includes(l) ? 0 : l.length()), 0), more = Math.max(0, rest - L.reduce((a, b) => a + b, 0)), w = L.map((v) => v * v), W = w.reduce((a, b) => a + b, 0) || 1;
+    free.forEach((l, i) => l.loosen(L[i] + (more * w[i]) / W));
     r.loose = true; r.try = r.failed = 0; this.lend(r, -1); r.quiet = Infinity;
   }
   // A loose string: it falls, and slides through its rings to where it is needed. Once there is none
   // left to take, it is tight, bent over whatever it has caught.
-  hang(r, rest, dt) {
-    const tight = () => { for (const l of r.legs) l.chain = null; r.loose = false; r.quiet = this.count + 4; };
-    if (this.V.len[r.t] > rest - SLACK * 0.5) return tight(); // straight from end to end: there is nothing to go round
-    const g = -this.M.opt.gravity[2], legs = r.legs, sum = (f) => legs.reduce((s, l) => s + f(l), 0);
+  hang(r, whole, dt) {
+    const tight = () => { for (const l of r.free) l.chain = null; r.loose = false; r.quiet = this.count + 4; };
+    if (this.V.len[r.t] > whole - SLACK * 0.5) return tight(); // straight from end to end: there is nothing to go round
+    const g = -this.M.opt.gravity[2], legs = r.free, rest = whole - r.legs.reduce((s, l) => s + (l.chain ? 0 : l.length()), 0), sum = (f) => legs.reduce((s, l) => s + f(l), 0);
     for (const l of legs) l.chain.step(this.space, l, dt, g);
     const short = (l) => l.chain.taken() - l.chain.len, err = legs.map(short), mean = err.reduce((a, b) => a + b, 0) / legs.length;
     legs.forEach((l, i) => { l.chain.len = Math.max(l.chain.len + 0.5 * (err[i] - mean), 0.0005); });
