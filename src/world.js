@@ -456,7 +456,7 @@ export function createWorld(api) {
         else if (!to) label('In aria: nella prova cadrà', 'warn');
         else if (c.main.toy && !c.whole) label('Poggia qui, senza attaccarsi', 'ok');
         else if (c.rolls && to !== 'G') label('Poggia qui, sulle sue ruote', 'ok');
-        else label(to === 'G' ? (c.whole || c.link.how === 'stand' || c.main.glue === false ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col servo' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
+        else label(to === 'G' ? (c.whole || c.link.how === 'stand' || c.main.glue === false ? 'Poggia a terra' : 'Si fissa a terra') : c.link.how === 'shaft' ? 'Girerà col motore' : `Si attacca: ${(to.name || partLabel(to)).toLowerCase()}`, 'ok');
       }
       drawTip();
       return;
@@ -748,7 +748,7 @@ export function createWorld(api) {
     told[kind] = true;
     api.toast(kind === 'spring' ? 'Molla montata: vuole restare lunga così. Con F la fai più dura o più morbida.' : `Pistone montato. Nella prova ${api.motors().find((m) => m.kind === 'piston')?.keys.map(letter).join(' lo allunga e ')} lo accorcia.`);
   };
-  function nothingHere() { sound('no'); api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
+  function nothingHere() { sound('no'); api.toast(aim?.coll === 'parts' && isServo(aim.obj) && (item().tool === 'pulley' || item().rim || item().tool === 'beam') ? 'L\'albero di questo motore è già occupato.' : aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
   // Carrying: a click takes, another leaves. Holding the button down and letting go works too.
   function take3d({ copy = false, whole = shift() } = {}) {
     if (aim?.coll === 'strings' && !copy && !whole) { leaveString(); return takeNode(); }

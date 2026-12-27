@@ -440,6 +440,23 @@ function beamSpot(part, surf) {
   return ring.d < room ? guide(ring.i, ring.side, ring.d, ring.t) : null;
 }
 
+// How big a millimetre is on the screen there, facing you.
+function pxPerMm(p) { const u = new THREE.Vector3(0, 1, 0).applyQuaternion(view.camera.quaternion), a = view.project(p), b = view.project({ x: p.x + u.x * 5, y: p.y + u.y * 5, z: p.z + u.z * 5 }); return Math.hypot(a.x - b.x, a.y - b.y) / 5; }
+// The free place on the shaft of a motor. If something is on it already a pulley goes in front of that,
+// the rest has no room there: null.
+function onShaft(servo, hub) {
+  const n = fam(servo), dir = servo.dir || 1, at = { n, x: servo.x, z: servo.z, sgn: dir, d: 0 }, off = (o) => view.skip?.has(o.id);
+  for (let L = servo.layer, under = null, k = 0; k < 4; k++, L += dir) {
+    const h = holeAt(S.doc, n, servo.x, servo.z, L), part = h?.kind === 'part' && !off(h.part) ? h.part : null;
+    if (!part && !S.doc.pulleys.some((w) => fam(w) === n && w.layer === L && Math.hypot(w.x - servo.x, w.z - servo.z) < 0.5 && !off(w))) return under ? { t: 'hole', part: under.part, i: under.i, layer: L - dir, ...at } : k < 2 ? { t: 'shaft', servo, layer: L - dir, ...at } : null;
+    if (!hub) return null;
+    under = part ? h : null;
+  }
+  return null;
+}
+
+// opts.motor: for what goes on a shaft, looking at any part of the motor is enough ('front': at the face
+// the shaft comes out of).
 function hoverTarget(sx, sy, opts = {}) {
   const doc = S.doc;
   const surf = view.pickSurface(sx, sy);
@@ -531,8 +548,16 @@ function hoverTarget(sx, sy, opts = {}) {
       }
     } else if (isServo(part) && opts.shafts !== false) {
       const n = fam(part), dir = part.dir || 1;
-      if (famOk(n)) consider({ t: 'shaft', servo: part, n, x: part.x, z: part.z, layer: part.layer - dir, sgn: dir }, facePoint(n, part.x, part.z, part.layer, dir), 12);
+      if (!famOk(n)) continue;
+      const p = facePoint(n, part.x, part.z, part.layer, dir), q = opts.hub ? onShaft(part, true) : { t: 'shaft', servo: part, n, x: part.x, z: part.z, layer: part.layer - dir, sgn: dir };
+      // with only grass or sky around it the shaft catches you from further off
+      if (q) consider(q, p, opts.motor && surf.id === undefined ? clamp(9 * pxPerMm(p), 12, 60) : 12);
     }
+  }
+  if (opts.motor && surf.id !== undefined && !(best && best.depth < surf.distance - 1)) {
+    const m = doc.parts.find((p) => p.id === surf.id && isServo(p)), N = m && NVEC[fam(m)], nr = surf.normal;
+    const q = m && famOk(fam(m)) && (opts.motor !== 'front' || (nr.x * N[0] + nr.y * N[1] + nr.z * N[2]) * (m.dir || 1) > 0.7) && onShaft(m, opts.hub);
+    if (q) return q;
   }
   // the side of a beam, where there are no holes: things are glued there
   if (opts.sides && surf.point && (!best || best.part?.id === surf.id)) { const q = sideSocket(surf); if (q && famOk(q.n)) return q; }
@@ -758,7 +783,7 @@ function updateGhost(sx, sy) {
       return;
     }
     if (S.rim) {
-      const h = hoverTarget(sx, sy), c = h && h.t !== 'side' && rimCandidate(h);
+      const h = hoverTarget(sx, sy, { motor: true }), c = h && h.t !== 'side' && rimCandidate(h);
       S.hover = h;
       if (c) { ghostRim(c, S.gear ? GEARS[rimSize(c.w)] : ''); if (h.t !== 'floor') ring(h); }
       return;
@@ -768,7 +793,7 @@ function updateGhost(sx, sy) {
     if (c && S.toy) { const p = pieceAt(c); ghostBlock(p, p.ramp && view.rampGeometry(p)); } else if (c) ghostBlock(cellBox(c.c, c.c));
   } else if (tool === 'beam') {
     if (!S.draw) {
-      const h = hoverTarget(sx, sy, { sides: !!S.world });
+      const h = hoverTarget(sx, sy, { sides: !!S.world, motor: true });
       S.hover = h;
       if (h) ring(h);
     } else {
@@ -789,7 +814,7 @@ function updateGhost(sx, sy) {
       }
     }
   } else if (tool === 'pin' || tool === 'pulley' || tool === 'winch') {
-    const h = S.rimDraft?.h || hoverTarget(sx, sy, { shafts: tool === 'pulley', hub: tool === 'pulley' });
+    const h = S.rimDraft?.h || hoverTarget(sx, sy, tool === 'pulley' ? { hub: true, motor: true } : { shafts: false });
     S.hover = h;
     if (h) {
       ring(h);
@@ -1193,13 +1218,13 @@ function liftOnWheels(w) {
 // Pressed: from now on the wheel stays there and only its size changes, until you let go.
 function startRim(sx, sy) {
   if (S.tool === 'pulley') { // the same for a pulley, whose sizes are radii
-    const h = hoverTarget(sx, sy, { hub: true }), r = S.pulleyR, c = h && toWorld(h.n, h.x, h.z, h.layer);
+    const h = hoverTarget(sx, sy, { hub: true, motor: true }), r = S.pulleyR, c = h && toWorld(h.n, h.x, h.z, h.layer);
     if (!h) return false;
     S.rimDraft = { h, base: r, want: r, size: r, far: clamp(view.camera.position.distanceTo(new THREE.Vector3(c.x, c.y, c.z)), 60, 200) };
     updateGhost(sx, sy);
     return true;
   }
-  const h = hoverTarget(sx, sy);
+  const h = hoverTarget(sx, sy, { motor: true });
   if (!h || h.t === 'side') return false;
   const base = meshSize(h);
   S.rimDraft = { h: { ...h, facing: rimFacing() }, base, want: base, size: base, tight: false, far: clamp(view.camera.position.distanceTo(new THREE.Vector3(...hubOf(rimCandidate(h).w))), 60, 200) };
@@ -3716,7 +3741,7 @@ async function boot() {
   requestAnimationFrame(() => requestAnimationFrame(() => $('loading').remove()));
 }
 boot();
-window.__rb = { S, view, world };
+window.__rb = { S, view, world, hoverTarget };
 
 // Leaving, or just looking at something else (on a phone that may be the last we hear): save at once.
 window.addEventListener('beforeunload', saveNow);
