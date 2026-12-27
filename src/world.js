@@ -1196,7 +1196,7 @@ export function createWorld(api) {
     }
     const c = S.carry;
     if (c) {
-      const name = c.kind === 'group' && c.whole ? 'Tutta la macchina' : c.main.name || (c.parts.includes(c.main) ? partLabel(c.main) : 'Puleggia');
+      const name = c.kind === 'group' && c.whole ? 'Tutta la macchina' : c.main.name || (c.parts.includes(c.main) ? partLabel(c.main) : 'fmax' in c.main ? 'Verricello' : 'Puleggia');
       return [name, [['L', 'lascia qui'], ...(c.kind === 'wheel' ? [] : [['R', 'gira'], ['T', 'ribalta'], ['W', c.kind === 'beam' ? 'inclina di poco' : 'ruota di lato'], ['R + mouse', 'giralo come vuoi']]), ['D', 'annulla']]];
     }
     if (S.nodeDrag?.rod) { const d = S.nodeDrag, s = S.doc.strings.find((q) => q.id === d.sid); return [`Un capo ${s.kind === 'spring' ? 'della molla' : 'del pistone'}`, [...(!d.moved ? [['L', 'guarda dove deve arrivare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : 'mettilo qui']]), ['D', 'annulla']]]; }
