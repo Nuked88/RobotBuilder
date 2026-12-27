@@ -22,7 +22,7 @@ export function withDependents(doc, ids) {
   const pulleys = doc.pulleys.filter(wheel), winches = doc.winches.filter(wheel);
   const have = new Set([...pid, ...pulleys.map((w) => w.id), ...winches.map((w) => w.id)]);
   const strings = doc.strings.filter((s) => {
-    const refs = s.anchors.map((a) => a.part ?? a.id).filter((r) => r !== undefined);
+    const refs = s.anchors.flatMap((a) => [a.part ?? a.id, a.id2]).filter((r) => r !== undefined);
     return refs.length > 0 && refs.every((r) => have.has(r));
   });
   return { parts, pins, pulleys, winches, strings };
@@ -58,6 +58,7 @@ export function cloneItems(doc, ids, xf) {
       const b = xf.anchor({ ...a }, o);
       if (b.part !== undefined) b.part = map.get(b.part);
       if (b.id !== undefined) b.id = map.get(b.id);
+      if (b.id2 !== undefined) b.id2 = map.get(b.id2);
       return b;
     });
     doc.strings.push(c);
@@ -90,7 +91,7 @@ export function merge(doc, sub, d) {
     const c = JSON.parse(JSON.stringify(s));
     c.id = doc.nextId++;
     delete c.fmaxRef;
-    c.anchors = c.anchors.map((a) => { const b = xf.anchor(a); if (b.part !== undefined) b.part = map.get(b.part); if (b.id !== undefined) b.id = map.get(b.id); return b; });
+    c.anchors = c.anchors.map((a) => { const b = xf.anchor(a); if (b.part !== undefined) b.part = map.get(b.part); if (b.id !== undefined) b.id = map.get(b.id); if (b.id2 !== undefined) b.id2 = map.get(b.id2); return b; });
     doc.strings.push(c);
   }
   return out;
@@ -236,7 +237,7 @@ export function sceneTree(doc) {
     const n = (t) => s.anchors.filter((a) => t.includes(a.t)).length;
     const bits = [];
     if (n(['winch'])) bits.push('verricello');
-    if (n(['pulley'])) bits.push(`${n(['pulley'])} pul.`);
+    const round = n(['pulley']) + 2 * n(['gap']); if (round) bits.push(`${round} pul.`);
     if (n(['guide'])) bits.push(`${n(['guide'])} occh.`);
     return { id: s.id, via: bits.join(' · ') || `${s.anchors.length} punti` };
   });

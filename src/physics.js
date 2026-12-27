@@ -31,6 +31,24 @@ function arc(data, g, a, p) {
 }
 function round(pts, bend, g) { pts.over.push(g); pts.wraps.push(pts.length + Math.floor((bend.length + 1) / 2) - 1); pts.push(...bend); }
 
+// The bends of a string over the pulleys it goes between are a few points of their rims: here it follows them.
+function overRims(pts, data, geoms, model) {
+  if (!geoms.length) return pts;
+  const X = data.geom_xmat, C = data.geom_xpos, R = geoms.map((g) => model.geom_size[3 * g]), out = [];
+  const on = (p, i) => { const g = geoms[i], e = [0, 1, 2].map((k) => p[k] - C[3 * g + k]), h = e[0] * X[9 * g + 2] + e[1] * X[9 * g + 5] + e[2] * X[9 * g + 8]; return Math.abs(h) < 0.0004 && Math.abs(Math.sqrt(Math.max(0, e[0] * e[0] + e[1] * e[1] + e[2] * e[2] - h * h)) - R[i]) < 0.00015; };
+  out.wraps = []; out.over = [];
+  let j = 0, run = null;
+  pts.forEach((p, i) => {
+    const last = out[out.length - 1], k = last ? geoms.findIndex((_, m) => on(last, m) && on(p, m)) : -1;
+    if (run && run.g !== geoms[k]) { out.over.push(run.g); out.wraps.push(Math.floor((run.from + out.length - 1) / 2)); run = null; }
+    if (k >= 0) { run ||= { g: geoms[k], from: out.length - 1 }; out.push(...arc(data, geoms[k], last, p)); }
+    if (pts.wraps[j] === i) { out.wraps.push(out.length); out.over.push(pts.over[j]); j++; }
+    out.push(p);
+  });
+  if (run) { out.over.push(run.g); out.wraps.push(Math.floor((run.from + out.length - 1) / 2)); }
+  return out;
+}
+
 function tendonLine(data, t) {
   const adr = data.ten_wrapadr[t], num = data.ten_wrapnum[t];
   const xp = data.wrap_xpos, obj = data.wrap_obj;
@@ -61,8 +79,8 @@ const headIds = (model, info) => info.heads?.map((n) => (n ? mj.mj_name2id(model
 // and in `on` the pulleys it leans on. Only the pieces it touches are compiled, so it is quick.
 export function stringRoute(doc, anchors, kind = 'string', touch = true) {
   if (!mj || anchors.length < 2) return null;
-  const has = (k) => new Set(anchors.map((a) => a[k])), parts = has('part'), ids = has('id');
-  const small = { ...doc, pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors, touch }] }, mouths = new Map([[0, passages(doc, anchors)]]);
+  const has = (k) => new Set(anchors.map((a) => a[k])), parts = has('part'), ids = has('id'), near = has('id2');
+  const small = { ...doc, pins: [], glue: [], pulleys: doc.pulleys.filter((w) => ids.has(w.id) || near.has(w.id)), winches: doc.winches.filter((w) => ids.has(w.id)), strings: [{ id: 0, kind, anchors, touch }] }, mouths = new Map([[0, passages(doc, anchors)]]);
   let out = null;
   try {
     for (let n = 0; n < 4; n++) {
@@ -86,7 +104,7 @@ function routeIn(doc, mouths) {
     m = mj.MjModel.from_xml_string(xml); d = new mj.MjData(m);
     const own = new Strands(mj, doc, meta);
     if (own.any) { own.bind(m, d); own.lay(); } else mj.mj_forward(m, d);
-    const line = capped(tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), d, headIds(m, meta.strings[0])), out = line.map((p) => p.map((v) => v * 1000));
+    const line = capped(overRims(tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), d, own.rims(0), m), d, headIds(m, meta.strings[0])), out = line.map((p) => p.map((v) => v * 1000));
     out.on = new Set(doc.pulleys.filter((w) => line.over.includes(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
     return out;
   } finally { d?.delete(); m?.delete(); }
@@ -325,7 +343,7 @@ export class Sim {
     const t = this.tendonId[sid];
     if (t === undefined || t < 0) return null;
     const r = this.strands.lies(sid);
-    if (!r) return capped(tendonLine(this.data, t), this.data, this.headId[sid]);
+    if (!r) return capped(overRims(tendonLine(this.data, t), this.data, this.strands.rims(sid), this.model), this.data, this.headId[sid]);
     const pts = []; pts.wraps = []; pts.over = []; pts.loose = true;
     r.legs.forEach((l, i) => {
       const own = l.chain ? l.chain.points() : l.points();

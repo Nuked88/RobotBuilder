@@ -162,6 +162,7 @@ function bendOn(s, p, q, before, after) {
   if (s.kind === 2) { const d = THICK - near(s, x, y, z); return { l: [x + N[0] * d, y + N[1] * d, z + N[2] * d] }; }
   const k = s.k, u = (k + 1) % 3, v = (k + 2) % 3, pu = m[u] - s.c[u], pv = m[v] - s.c[v], r = Math.hypot(pu, pv) || 1e-9, l = [...m];
   l[u] = s.c[u] + (pu / r) * (s.r + THICK); l[v] = s.c[v] + (pv / r) * (s.r + THICK);
+  if (s.groove) { l[k] = s.c[k]; return { l }; }
   offer(l, {});
   for (const side of [-1, 1]) {
     // the string is already on this rim: it leaves it (or comes to it) on the other side
@@ -269,7 +270,7 @@ const TA = [0, 0, 0], TB = [0, 0, 0], TC = [0, 0, 0];
 // a, b: its ends in the world. via: its bends, in order, { s: solid, l: point on the piece, w: in the world }.
 // skip: solids it goes through on purpose (the holes of the beams it is threaded in, the piece it is tied into).
 export class Leg {
-  constructor(max) { this.a = [0, 0, 0]; this.b = [0, 0, 0]; this.via = []; this.skip = new Set(); this.close = []; this.max = max; this.chain = null; }
+  constructor(max) { this.a = [0, 0, 0]; this.b = [0, 0, 0]; this.via = []; this.skip = new Set(); this.rims = new Set(); this.close = []; this.max = max; this.chain = null; }
   length() { let L = 0, p = this.a; for (const v of this.via) { L += dist(p, v.w); p = v.w; } return L + dist(p, this.b); }
   points() { return [this.a, ...this.via.map((v) => v.w), this.b]; }
   // Where its bends and the solids around it are now.
@@ -281,7 +282,7 @@ export class Leg {
     const lo = [0, 0, 0], hi = [0, 0, 0], pts = this.chain ? this.chain.box(this) : this.points();
     for (let k = 0; k < 3; k++) { lo[k] = Infinity; hi[k] = -Infinity; for (const p of pts) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; } }
     this.close = S.solids.filter((s) => {
-      if (this.skip.has(s.key)) return false;
+      if (this.skip.has(s.key) || (s.groove && !this.rims.has(s.key))) return false; // of pulleys, only those it goes between
       const w = toWorld(S, s.f, s.c, TC), r = s.bound + reach;
       return w[0] > lo[0] - r && w[0] < hi[0] + r && w[1] > lo[1] - r && w[1] < hi[1] + r && w[2] > lo[2] - r && w[2] < hi[2] + r;
     });
@@ -390,6 +391,7 @@ export class Leg {
     const go = Math.min(CAP, pull / (1 / a + 1 / b + Math.max(0, press) * bend)) / pull;
     let x = l[0] + dx * go, y = l[1] + dy * go, z = l[2] + dz * go;
     if (s.kind === 2) { d = THICK - near(s, x, y, z); x += N[0] * d; y += N[1] * d; z += N[2] * d; } else { const o = [x, y, z], u = (s.k + 1) % 3, w = (s.k + 2) % 3, pu = o[u] - s.c[u], pw = o[w] - s.c[w], r = (s.r + THICK) / (Math.hypot(pu, pw) || 1e-9); o[u] = s.c[u] + pu * r; o[w] = s.c[w] + pw * r; [x, y, z] = o; }
+    if (s.groove) { if (s.k === 0) x = s.c[0]; else if (s.k === 1) y = s.c[1]; else z = s.c[2]; }
     const far = Math.hypot(x - l[0], y - l[1], z - l[2]);
     l[0] = x; l[1] = y; l[2] = z;
     return far;
@@ -466,7 +468,7 @@ export class Leg {
     this.via = []; this.skip.clear();
     const inside = (s, w) => { toLocal(S, s.f, w, TA); return near(s, TA[0], TA[1], TA[2]) < -0.0003; };
     const hits = (s, p, q) => { toLocal(S, s.f, p, TA); toLocal(S, s.f, q, TB); return cross(s, TA, TB) && (HIT[1] - HIT[0]) * dist(p, q) > 0.0002; };
-    for (const s of S.solids) if (inside(s, this.a) || inside(s, this.b) || (s.beam && hits(s, this.a, this.b) && threads(s, toLocal(S, s.f, this.a, TA), toLocal(S, s.f, this.b, TB)))) this.skip.add(s.key);
+    for (const s of S.solids) if (s.groove) continue; else if (inside(s, this.a) || inside(s, this.b) || (s.beam && hits(s, this.a, this.b) && threads(s, toLocal(S, s.f, this.a, TA), toLocal(S, s.f, this.b, TB)))) this.skip.add(s.key);
     this.gather(S, 0.002);
     const wall = this.close.filter((s) => hits(s, this.a, this.b));
     if (!wall.length) return true;
@@ -495,6 +497,26 @@ export class Leg {
     this.via = best ? best.via : [];
     if (!best) for (const s of wall) this.skip.add(s.key);
     return !!best;
+  }
+
+  // The same for a stretch that begins or ends between two pulleys. `on` says how: at its a and at its b,
+  // { w: the space between them, u: along it, v: across it, c: the pulley on either side, r } and the side
+  // (1 or -1, along v) the string is on. From the wrong side it goes round the nearer pulley to get there.
+  thread(S, a, b) {
+    const rims = this.rims, round = (g, from) => {
+      const d = minus(from, g.w), across = dot(d, g.v) * g.e, u = dot(d, g.u);
+      const k = u < 0 ? 0 : 1, c = g.c[k], r = g.r[k] + 0.002, out = u < 0 ? -1 : 1;
+      if (!c) return []; // it comes round that one already
+      const m = minus(c, g.w), cu = dot(m, g.u), cv = dot(m, g.v) * g.e, t = Math.max(0, Math.min(1, (cu * u + cv * across) / (u * u + across * across || 1e-12)));
+      if (across > 0.001 && Math.hypot(cu - u * t, cv - across * t) > g.r[k]) return []; // nothing in the way
+      return (across < -g.r[k] / 2 ? [-45, 0, 45, 90, 135] : [45, 90, 135]).map((q) => { const f = (q * Math.PI) / 180, x = Math.cos(f) * out * r, y = Math.sin(f) * g.e * r; return c.map((m, i) => m + g.u[i] * x + g.v[i] * y); });
+    };
+    this.rims = new Set();
+    const free = this.route(S), way = this.via.map((v) => v.w);
+    this.rims = rims;
+    const first = a ? round(a, way[0] || this.b).reverse() : [], last = b ? round(b, way[way.length - 1] || this.a) : [];
+    this.gather(S, 0.03);
+    return this.draw(S, [...first, ...way, ...last]) && free;
   }
 
   // ---- loose ----

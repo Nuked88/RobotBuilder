@@ -7,7 +7,7 @@ import { buildScenery, treeBoxes } from './scenery.js';
 import { groundAt, WORLD_EDGE } from './terrain.js';
 import {
   P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, STRING_LABEL, RODS, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds, fam, NVEC,
-  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, GEARS, gearAt, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece,
+  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, GEARS, gearAt, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece, passing,
 } from './model.js';
 import { carveCell, extract, sceneTree } from './ops.js';
 import { pictures } from './pictures.js';
@@ -511,7 +511,7 @@ export function createWorld(api) {
     if (!d) return;
     if (d.grow) { api.finishString(true); api.select(null); return; }
     if (RODS[d.kind]) { S.stringDraft = null; api.updateNodes(); api.clearGhost(); return; }
-    const tied = d.anchors.findLastIndex((a) => a.t !== 'pulley') + 1, n = count();
+    const tied = d.anchors.findLastIndex((a) => !passing(a)) + 1, n = count();
     if (tied > 1) { newFrom = S.doc.nextId; api.finishString(); if (count() !== n) afterBuild(n); else api.select(null); api.toast(`Filo teso tra ${tied} punti. Z lo toglie.`); }
     else { half = { d, undo: S.undo }; S.stringDraft = null; api.updateNodes(); api.clearGhost(); if (d.anchors.length) api.toast('Il filo ti aspetta: riprendi il Filo e continua da dove eri.'); }
   }
@@ -1189,12 +1189,12 @@ export function createWorld(api) {
       return [name, [['L', 'lascia qui'], ...(c.kind === 'wheel' ? [] : [['R', 'gira'], ['T', 'ribalta'], ['W', c.kind === 'beam' ? 'inclina di poco' : 'ruota di lato'], ['R + mouse', 'giralo come vuoi']]), ['D', 'annulla']]];
     }
     if (S.nodeDrag?.rod) { const d = S.nodeDrag, s = S.doc.strings.find((q) => q.id === d.sid); return [`Un capo ${s.kind === 'spring' ? 'della molla' : 'del pistone'}`, [...(!d.moved ? [['L', 'guarda dove deve arrivare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : 'mettilo qui']]), ['D', 'annulla']]]; }
-    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.now?.wrap ? 'gira attorno alla puleggia' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.end && S.doc.strings.find((s) => s.id === d.sid)?.anchors[d.i]?.t !== 'winch' ? [['T', 'tienilo dov\'era e allunga']] : []), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
+    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.now?.gap ? 'passa tra le due pulegge' : d.now?.wrap ? 'gira attorno alla puleggia' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.end && S.doc.strings.find((s) => s.id === d.sid)?.anchors[d.i]?.t !== 'winch' ? [['T', 'tienilo dov\'era e allunga']] : []), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
     if (S.draw) return [it.name, [['L', 'finisce qui'], ['Shift', 'angoli più fini'], ['D', 'annulla']]];
     if (S.stringDraft && RODS[S.stringDraft.kind]) return [it.name, [['L', S.hover ? 'finisce qui' : 'guarda dove deve arrivare'], ['D', 'annulla']]];
     if (S.stringDraft) {
-      const l = S.stringDraft.anchors, n = l.length, g = growing(), round = l[n - 1]?.t === 'pulley', more = !g || n > g.base;
-      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', round && (!S.hover || S.hover.id === l[n - 1].id) ? 'ora guarda dove deve arrivare' : S.hover?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
+      const l = S.stringDraft.anchors, n = l.length, g = growing(), round = passing(l[n - 1]), here = S.hover, more = !g || n > g.base;
+      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n && (!here || (round && !api.newPoint())) ? 'guarda dove deve arrivare' : here?.t === 'gap' && n ? 'passa tra le due pulegge' : here?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
     }
     if (S.rimDraft && it.tool === 'pulley') return [`Puleggia Ø ${S.rimDraft.size * 2}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.rimDraft && S.gear) return [`Ingranaggio ${GEARS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirlo, in giù per rimpicciolirlo'], ['D', 'annulla']]];

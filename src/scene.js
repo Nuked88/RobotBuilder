@@ -1096,7 +1096,7 @@ export class View {
   // A pulley turns as its string runs over it, the drum of a winch as it reels in.
   turnPulleys(s, line, pts, sim) {
     const ud = line.userData, tip = s.anchors[s.anchors.length - 1], drum = [s.anchors[0], tip].find((a) => a?.t === 'winch');
-    if (!sim) { ud.ran = null; for (const a of s.anchors) if (a.id !== undefined) { const g = this.objects.get(a.id)?.group.userData.spin; if (g) g.rotation.y = 0; } return; }
+    if (!sim) { ud.ran = null; for (const id of s.anchors.flatMap((a) => [a.id, a.id2])) { const g = id !== undefined && this.objects.get(id)?.group.userData.spin; if (g) g.rotation.y = 0; } return; }
     if (!drum && !pts.over?.length) { ud.ran = null; return; }
     const acc = [0], back = drum === s.anchors[0]; // measured from an end that is tied, where nothing slides
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
@@ -1312,7 +1312,7 @@ export class View {
       if (this.fp) { // up close: a string is hit when the ray passes near it and nothing is in front
         const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3(), front = hits[0]?.object.userData.id;
         const own = deep && front !== undefined && this.doc.strings.find((s) => s.id === id)?.anchors;
-        const hide = !own ? 1.5 : own.some((x) => x.id === front) ? 9 : own.some((x) => x.t === 'guide' && x.part === front) ? 4 : 1.5; // inside an eyelet the ring is in front
+        const hide = !own ? 1.5 : own.some((x) => x.id === front || x.id2 === front) ? 9 : own.some((x) => x.t === 'guide' && x.part === front) ? 4 : 1.5; // inside an eyelet the ring is in front
         if (this.ends && pts.length > 1) for (const e of [pts[0], pts[pts.length - 1]]) { // its two ends are easier to catch
           a.set(...e); const dist = a.distanceTo(rc.ray.origin), d2 = rc.ray.distanceSqToPoint(a) * 0.3;
           if (d2 < 1.6 ** 2 + (dist * 0.006) ** 2 && dist < (hits[0]?.distance ?? Infinity) + 6 && (!best || d2 < best.d)) best = { d: d2, id, point: a.clone() };

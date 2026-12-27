@@ -499,8 +499,19 @@ export function anchorPos(doc, a) {
     const w = doc.winches.find((e) => e.id === a.id);
     return w ? wheelWorld(w) : null;
   }
+  if (a.t === 'gap') { const g = gapOf(doc, a); return g && toWorld(g.n, g.p.x + g.u[0] * g.mid, g.p.z + g.u[1] * g.mid, g.p.layer); }
   return null;
 }
+// The space between two pulleys that face each other, for a string that goes through it: `lo` and `hi` say
+// where it begins and ends (mm), from the middle of p along u, towards q. Null if there is no room.
+export function gapOf(doc, { id, id2 }) {
+  const p = doc.pulleys.find((e) => e.id === id), q = doc.pulleys.find((e) => e.id === id2);
+  if (!p || !q || p === q || fam(p) !== fam(q) || Math.abs(p.layer - q.layer) > 0.5) return null;
+  const x = q.x - p.x, z = q.z - p.z, D = Math.hypot(x, z), lo = p.r, hi = D - q.r;
+  return hi - lo < 1.8 ? null : { p, q, n: fam(p), u: [x / D, z / D], D, lo, hi, mid: (lo + hi) / 2 };
+}
+// Points a string only goes by, where it cannot begin or end.
+export const passing = (a) => a?.t === 'pulley' || a?.t === 'gap';
 
 // Things to play with, not to build with: loose crates and balls (a block with `toy`).
 export const TOYS = {
@@ -617,11 +628,11 @@ export function prune(doc) {
     s.anchors = s.anchors.filter((a) => {
       if (a.t === 'hole' || a.t === 'guide') { const p = byId.get(a.part); return !!p && isBeam(p) && a.i < p.holes; }
       if (a.t === 'pt') return byId.has(a.part);
-      return a.t === 'board' || a.t === 'world' || (a.t === 'pulley' && pulIds.has(a.id)) || (a.t === 'winch' && winIds.has(a.id));
+      return a.t === 'board' || a.t === 'world' || (a.t === 'pulley' && pulIds.has(a.id)) || (a.t === 'gap' && !!gapOf(doc, a)) || (a.t === 'winch' && winIds.has(a.id));
     });
     // a string cannot start or end on a pulley
-    while (s.anchors.length && s.anchors[0].t === 'pulley') s.anchors.shift();
-    while (s.anchors.length && s.anchors[s.anchors.length - 1].t === 'pulley') s.anchors.pop();
+    while (passing(s.anchors[0])) s.anchors.shift();
+    while (passing(s.anchors[s.anchors.length - 1])) s.anchors.pop();
   }
   doc.strings = doc.strings.filter((s) => s.anchors.length >= 2);
   doc.pins = doc.pins.filter((p) => pinMembers(doc, p).length > 0);

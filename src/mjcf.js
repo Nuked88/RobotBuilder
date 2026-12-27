@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  motorName, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
+  motorName, anchorPos, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, gapOf, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 import { passages } from './rope.js';
@@ -215,16 +215,24 @@ export function buildMJCF(doc, opts = {}) {
         const prev = items[items.length - 1];
         if (prev && prev.kind === 'geom') {
           // two pulleys in a row: put a pass-through point on their common tangent
-          const mid = vadd(vscale(vadd(prev.c, c), 0.5), vscale(vadd(prev.side, side), (prev.pul.r + pul.r) / 4));
+          const d = vadd(c, vscale(prev.c, -1)), perp = (v) => { const k = vdot(v, d) / (vdot(d, d) || 1); return vadd(v, vscale(d, -k)); };
+          const crossed = vdot(perp(prev.side), perp(side)) < -0.02; // from one side to the other: it goes between them, nearer to the small one
+          const mid = crossed ? vadd(prev.c, vscale(d, prev.pul.r / (prev.pul.r + pul.r))) : vadd(vscale(vadd(prev.c, c), 0.5), vscale(vadd(prev.side, side), (prev.pul.r + pul.r) / 4));
           point(meta.pulleys[prev.pul.id].node, { x: mid[0], y: mid[1], z: mid[2] });
         }
         const sp = vadd(c, vscale(side, pul.r * 1.8));
         const sidesite = addSite(node, { x: sp[0], y: sp[1], z: sp[2] });
         items.push({ kind: 'geom', name: `pul${pul.id}`, pul, c, side, sidesite });
+      } else if (a.t === 'gap') { // between two pulleys: a ring that slides from one to the other (see strands.js)
+        const g = gapOf(doc, a);
+        if (!g) return;
+        point(meta.pulleys[g.p.id].node, anchorPos(doc, a));
+        items[items.length - 1].gap = [`pul${g.p.id}`, `pul${g.q.id}`];
       }
     });
-    while (items.length && items[0].kind === 'geom') items.shift();
-    while (items.length && items[items.length - 1].kind === 'geom') items.pop();
+    const goesBy = (it) => it && (it.kind === 'geom' || it.gap);
+    while (goesBy(items[0])) items.shift();
+    while (goesBy(items[items.length - 1])) items.pop();
     if (items.length < 2) continue;
     const tname = `str${s.id}`;
     // A string that touches things has spare points on every free stretch, to be put where it bends over
@@ -238,7 +246,7 @@ export function buildMJCF(doc, opts = {}) {
       path += xmlOf(it);
       const next = items[i + 1];
       if (free || !next) return;
-      const home = it.kind === 'site' ? it : next, spare = Array.from({ length: it.inner ? 0 : Math.max(4, Math.min(8, Math.floor(56 / items.length))) }, () => addSite(home.node, home.p));
+      const home = it.kind === 'site' ? it : next, spare = Array.from({ length: it.inner ? 0 : it.gap || next.gap ? 10 : Math.max(4, Math.min(8, Math.floor(56 / items.length))) }, () => addSite(home.node, home.p));
       legs.push({ from: it.name, to: next.name, home: home.name, before: home === it, spare });
       path += spare.map((n) => `<site site="${n}"/>`).join('');
     });
@@ -261,7 +269,7 @@ export function buildMJCF(doc, opts = {}) {
       attrs = s.stiffness > 0 ? ` stiffness="${f(s.stiffness)}" springlength="0 ${f(rest)}"` : ` limited="true" range="0 ${f(rest)}"`;
     }
     tendonXml.push(`<spatial name="${tname}" width="0.0006" damping="${s.kind === 'spring' ? f(0.06 * Math.sqrt(s.stiffness ?? RODS.spring.stiffness)) : 0.3}"${attrs}>${path}</spatial>`);
-    meta.strings[s.id] = { tendon: tname, legs, heads, size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
+    meta.strings[s.id] = { tendon: tname, legs, heads, gaps: items.flatMap((it, i) => (it.gap ? [{ i, of: it.gap }] : [])), size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
     if (winch) {
       const fmax = winchForce(winch);
       const len = rest ?? 0.1;

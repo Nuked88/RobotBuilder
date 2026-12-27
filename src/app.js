@@ -17,7 +17,7 @@ import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, RODS, isRod, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, footOf, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R,
+  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R, gapOf, passing,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -465,6 +465,22 @@ function hoverTarget(sx, sy, opts = {}) {
     }
   }
 
+  // the space between two pulleys that face each other: a string can go through it. With something close
+  // behind it that would do as well, only if it is narrow.
+  let gap = null;
+  if (opts.wheels) doc.pulleys.forEach((a, i) => doc.pulleys.slice(i + 1).forEach((b) => {
+    const g = gapOf(doc, { id: a.id, id2: b.id }), room = g && g.hi - g.lo;
+    if (!g || room > 80 || (gap && gap.room <= room)) return;
+    const m = toWorld(g.n, a.x + g.u[0] * g.mid, a.z + g.u[1] * g.mid, a.layer), deep = depthOf(m), fp = view.famPoint(sx, sy, g.n, a.layer);
+    if (!fp || deep < 1 || deep > surf.distance + 6 || (room > 2.6 * P && surf.point && surf.distance < deep + 20)) return;
+    const c = view.project(m), e = view.project(toWorld(g.n, a.x + g.u[0] * (g.mid + 10), a.z + g.u[1] * (g.mid + 10), a.layer)), e2 = view.project(toWorld(g.n, a.x + g.u[0] * g.mid - g.u[1] * 10, a.z + g.u[1] * g.mid + g.u[0] * 10, a.layer));
+    const px = Math.max(Math.hypot(e.x - c.x, e.y - c.y), Math.hypot(e2.x - c.x, e2.y - c.y), 1) / 10, less = Math.min(a.r, b.r);
+    const du = Math.abs((fp.x - a.x) * g.u[0] + (fp.z - a.z) * g.u[1] - g.mid), dv = Math.abs((fp.z - a.z) * g.u[0] - (fp.x - a.x) * g.u[1]);
+    if (du > Math.max(room / 2, Math.min(9 / px, room / 2 + less * 0.4)) || dv > Math.max(less * 0.75, Math.min(10 / px, less * 1.2))) return;
+    if (wheel && wheel.id !== a.id && wheel.id !== b.id) return; // another one stands in it
+    gap = { t: 'gap', id: a.id, id2: b.id, n: g.n, x: a.x + g.u[0] * g.mid, z: a.z + g.u[1] * g.mid, layer: a.layer, sgn: view.facing(g.n, m), d: 0, depth: deep, room };
+  }));
+
   let best = null;
   const consider = (cand, p, lim, bonus = 0) => {
     const s = view.project(p);
@@ -518,6 +534,7 @@ function hoverTarget(sx, sy, opts = {}) {
   }
   // the side of a beam, where there are no holes: things are glued there
   if (opts.sides && surf.point && (!best || best.part?.id === surf.id)) { const q = sideSocket(surf); if (q && famOk(q.n)) return q; }
+  if (gap && !(best && (S.world ? best.depth < gap.depth - 2 : best.rd < 5))) return gap;
   if (wheel && best && opts.guides && S.world) return best.score < 2 && best.depth < wheel.depth - 2 ? best : wheel; // whichever is in front
   // a wheel wins unless the cursor sits right on a hole
   if (wheel && !(best && best.rd < 5 && best.d < wheel.d)) return wheel;
@@ -897,12 +914,14 @@ function targetToAnchor(h, kind) {
   if (h.t === 'guide') return { t: 'guide', part: h.part.id, i: h.i, side: h.side };
   if (h.t === 'floor') return { t: 'world', p: [h.x, h.z, FLOOR.z] };
   if (h.t === 'pulley') return { t: 'pulley', id: h.id, sx: h.sx, sz: h.sz };
+  if (h.t === 'gap') return { t: 'gap', id: h.id, id2: h.id2 };
   if (h.t === 'winch') return { t: 'winch', id: h.id };
   return null;
 }
 
 function ringTarget(h, p) {
-  if (h.t === 'pulley' || h.t === 'winch') {
+  if (h.t === 'gap') for (const w of S.doc.pulleys.filter((e) => e.id === h.id || e.id === h.id2)) ring({ ...h, x: w.x, z: w.z }, (w.r + 1.5) / HOLE());
+  else if (h.t === 'pulley' || h.t === 'winch') {
     const w = (h.t === 'pulley' ? S.doc.pulleys : S.doc.winches).find((e) => e.id === h.id);
     ring({ ...h, sgn: view.facing(h.n, p) }, (w.r + 1.5) / HOLE());
   } else if (h.t === 'spot') {
@@ -924,8 +943,8 @@ function wayOf(list, kind, touch = true) {
   if (known) return known;
   if (ways.size > 30) ways.clear();
   const at = (a) => anchorPos(S.doc, a), end = list[list.length - 1];
-  // no string can end on a pulley: until it goes on, it stops at the rim
-  const full = end?.t === 'pulley' && at(end) ? [...list.slice(0, -1), pointAnchor(at(end))] : list;
+  // no string can end on a pulley or between two: until it goes on, it stops there
+  const full = passing(end) && at(end) ? [...list.slice(0, -1), pointAnchor(at(end))] : list;
   const real = isRod(kind) ? null : stringRoute(S.doc, full, kind, touch);
   const way = { list, pts: real || full.map(at).filter(Boolean).map((p) => [p.x, p.y, p.z]), on: real ? real.on : null };
   ways.set(key, way);
@@ -948,6 +967,13 @@ function fitSides(list, which = null) {
   out.forEach((a, i) => {
     const w = a.t === 'pulley' && (!which || which.includes(i)) && wheel(a), A = at(out[i - 1]), B = at(out[i + 1]);
     if (!w || a.keep || onJoint(w) || !A || !B) return;
+    // before or after going between this one and another, it comes round from the side it does not leave to
+    for (const [k, far] of [[i + 1, out[i + 2]], [i - 1, out[i - 2]]]) {
+      const by = out[k], g = by.t === 'gap' && (by.id === w.id || by.id2 === w.id) && gapOf(S.doc, by), F = g && at(far);
+      if (!F) continue;
+      const m = toFam(fam(w), at(by)), f = toFam(fam(w), F), s = -Math.sign((f.z - m.z) * g.u[0] - (f.x - m.x) * g.u[1]);
+      if (s) { out[i] = { ...a, sx: -g.u[1] * s, sz: g.u[0] * s }; return; }
+    }
     // from the straight line between the points before and after it, towards the pulley and past it
     const n = fam(w), p = toFam(n, A), q = toFam(n, B), vx = q.x - p.x, vz = q.z - p.z, L2 = vx * vx + vz * vz;
     const t = L2 > 0.01 ? clamp(((w.x - p.x) * vx + (w.z - p.z) * vz) / L2, 0, 1) : 0, dx = w.x - p.x - vx * t, dz = w.z - p.z - vz * t, d = Math.hypot(dx, dz);
@@ -1221,20 +1247,21 @@ function clickStringRaw(dbl) {
   const a = targetToAnchor(h, S.stringDraft?.kind || S.stringKind);
   if (!S.stringDraft) {
     if (!a) return;
-    if (a.t === 'pulley') { toast('Il filo deve partire da un foro o da un verricello.'); return; }
+    if (passing(a)) { toast('Il filo deve partire da un foro o da un verricello.'); return; }
     S.stringDraft = { kind: S.stringKind, anchors: [a] };
     updateHint();
     return;
   }
   const list = S.stringDraft.anchors;
-  if (!list.length && a?.t === 'pulley') { toast('Il filo deve partire da un foro, un anellino o un verricello.'); return; }
+  if (!list.length && passing(a)) { toast('Il filo deve partire da un foro, un anellino o un verricello.'); return; }
   const last = list[list.length - 1];
   const again = a && sameAnchor(a, last);
   if (again && a.t === 'pulley') { if (S.world) flipSide(list, list.length - 1); else list[list.length - 1] = a; return; } // clicked the same pulley: just change side
+  if (again && a.t === 'gap') return;
   if (again && (S.world || isRod(S.stringDraft.kind)) && list.length < 2) return; // a double click on the start is no string
   if (a && !again) { (S.stringDraft.steps ||= []).push(list.length); list.push(...threading(last, a)); }
   S.stringDraft.anchors = fitSides(list);
-  const finish = dbl || again || (a && a.t === 'winch' && list.length > 1) || (a && a.t !== 'pulley' && S.stringDraft.grow?.once) || (isRod(S.stringDraft.kind) && list.length > 1);
+  const finish = dbl || again || (a && a.t === 'winch' && list.length > 1) || (a && !passing(a) && S.stringDraft.grow?.once) || (isRod(S.stringDraft.kind) && list.length > 1);
   if (finish) finishString();
   updateHint();
 }
@@ -1282,14 +1309,16 @@ function sameAnchor(a, b) {
   if (a.t === 'guide') return a.part === b.part && a.i === b.i && a.side === b.side;
   if (a.t === 'pt') return a.part === b.part && a.p.every((v, k) => Math.abs(v - b.p[k]) < 0.5);
   if (a.t === 'world') return a.p.every((v, k) => Math.abs(v - b.p[k]) < 0.5);
+  if (a.t === 'gap') return (a.id === b.id && a.id2 === b.id2) || (a.id === b.id2 && a.id2 === b.id);
   return a.id === b.id;
 }
 function finishString(leaving = false) {
   const d = S.stringDraft;
-  if (d && !leaving && S.world && d.anchors[d.anchors.length - 1]?.t === 'pulley') { toast('Il filo è attorno alla puleggia: ora guarda dove deve arrivare e clicca.'); return; }
+  const by = d?.anchors[d.anchors.length - 1];
+  if (!leaving && S.world && passing(by)) { toast(`Il filo è ${by.t === 'gap' ? 'tra le due pulegge' : 'attorno alla puleggia'}: ora guarda dove deve arrivare e clicca.`); return; }
   S.stringDraft = null;
   if (!d) return;
-  while (d.anchors.length && d.anchors[d.anchors.length - 1].t === 'pulley') d.anchors.pop();
+  while (passing(d.anchors[d.anchors.length - 1])) d.anchors.pop();
   if (d.grow) {
     const old = d.anchors.length > d.grow.base && S.doc.strings.find((x) => x.id === d.replaceId);
     if (old) { pushUndo(); d.anchors = fitSides(d.anchors); old.anchors = d.grow.back ? d.anchors.reverse() : d.anchors; S.selected = old.id; S.multi = []; commit(); }
@@ -2223,6 +2252,7 @@ function anchorLabel(a) {
   const part = a.part !== undefined ? S.doc.parts.find((p) => p.id === a.part) : null;
   if (a.t === 'winch') return 'Verricello';
   if (a.t === 'pulley') { const w = S.doc.pulleys.find((e) => e.id === a.id); return `Puleggia Ø ${w ? w.r * 2 : ''}`; }
+  if (a.t === 'gap') return 'Tra due pulegge';
   if (a.t === 'guide') return `Anellino · ${part ? partLabel(part).toLowerCase() : ''}, foro ${a.i + 1}`;
   if (a.t === 'hole') return `Foro ${a.i + 1} · ${part ? partLabel(part).toLowerCase() : ''}`;
   if (a.t === 'pt') return part ? partLabel(part) : 'Pezzo';
@@ -2230,7 +2260,7 @@ function anchorLabel(a) {
 }
 function pathProblem(list) {
   if (list.length < 2) return 'Servono due punti diversi.';
-  if (list[0].t === 'pulley' || list[list.length - 1].t === 'pulley') return 'Il filo non può iniziare o finire su una puleggia.';
+  if (passing(list[0]) || passing(list[list.length - 1])) return 'Il filo non può iniziare o finire su una puleggia.';
   if (list.some((a, i) => a.t === 'winch' && i > 0 && i < list.length - 1)) return 'Il verricello può stare solo a un capo del filo.';
   if (list.some((a, i) => i > 0 && sameAnchor(a, list[i - 1]))) return 'Due punti uguali di seguito.';
   return null;
@@ -2340,7 +2370,7 @@ function nodeTo(s, d, h, sx, sy) {
     return { list: null, way: wayOf(at ? far : far.reverse(), s.kind, s.touch), at, loose: true, text: 'Legalo a un pezzo o al prato' };
   }
   const list = d.plus ? [...s.anchors.slice(0, at), a, ...s.anchors.slice(at)] : s.anchors.map((x, k) => (k === at ? a : x));
-  if (end && a.t === 'pulley' && S.world) return { list: null, way: wayOf(fitSides(at ? list : list.reverse()), s.kind, s.touch), at, wrap: true, text: 'Gira attorno alla puleggia e prosegue' };
+  if (end && passing(a) && S.world) return { list: null, way: wayOf(fitSides(at ? list : list.reverse()), s.kind, s.touch), at, wrap: true, text: a.t === 'gap' ? 'Passa tra le due pulegge e prosegue' : 'Gira attorno alla puleggia e prosegue', gap: a.t === 'gap' };
   const twin = [at - 1, at + 1].find((k) => list[k] && sameAnchor(a, list[k]));
   if (twin !== undefined) { // onto its neighbour: the two become one
     const bad = pathProblem(without);
@@ -2348,7 +2378,7 @@ function nodeTo(s, d, h, sx, sy) {
   }
   const bad = pathProblem(list);
   if (bad) return { list: null, way: wayOf(s.anchors, s.kind, s.touch), at, text: bad };
-  let fit = fitSides(list, [at]);
+  let fit = fitSides(list, a.t === 'gap' ? [at - 1, at, at + 1] : [at]);
   if (fit[at].t === 'pulley' && d.flip) fit[at] = { ...fit[at], sx: -fit[at].sx, sz: -fit[at].sz, keep: true };
   let way = wayOf(fit, s.kind, s.touch);
   // the pulleys beside it: one it no longer leans on is taken from the other side
@@ -2434,9 +2464,10 @@ function flipNode() {
 function stringClickText(a) {
   const list = S.stringDraft?.anchors || [];
   if (isRod(S.stringDraft?.kind || S.stringKind)) return !list.length ? 'Un capo qui' : sameAnchor(a, list[0]) ? 'Ora guarda dove arriva' : 'L\'altro capo qui';
-  if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : a.t === 'pulley' ? 'Non si parte da una puleggia' : '1 · lega qui l\'inizio';
+  if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : passing(a) ? 'Non si parte da una puleggia' : '1 · lega qui l\'inizio';
   const n = list.length + 1, last = list[list.length - 1];
-  if (S.stringDraft.grow?.once && a.t !== 'pulley') return 'Legalo qui';
+  if (S.stringDraft.grow?.once && !passing(a)) return 'Legalo qui';
+  if (a.t === 'gap') return sameAnchor(a, last) ? 'Ora guarda dove prosegue' : `${n} · passa tra le due pulegge`;
   if (sameAnchor(a, last)) return a.t === 'pulley' ? (S.world ? 'Ora guarda dove prosegue' : 'Cambia il lato della puleggia') : S.world && n < 3 ? 'Ora guarda dove arriva' : 'Clic: il filo finisce qui';
   if (a.t === 'winch') return `${n} · finisce sul verricello`;
   if (a.t === 'pulley') return `${n} · gira attorno alla puleggia${S.world ? '' : ' da questo lato'}`;
@@ -3262,7 +3293,7 @@ function renderInspector() {
     if (sim) info('Lunghezza', `${fmt(sim.tendonLength(o.id) * 1000, 1)} mm`).dataset.len = o.id;
     if (S.mode === 'run' && S.sim) info('Tensione', `${fmt(S.sim.tension(o.id), 2)} N`);
     const count = (...t) => o.anchors.filter((a) => t.includes(a.t)).length;
-    const parts = [[count('guide'), 'anellin', 'o', 'i'], [count('pulley'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
+    const parts = [[count('guide'), 'anellin', 'o', 'i'], [count('pulley') + 2 * count('gap'), 'puleg', 'gia', 'ge'], [count('hole', 'pt', 'world'), 'for', 'o', 'i']].filter((x) => x[0]).map(([n, w, s1, sp]) => `${n} ${w}${n === 1 ? s1 : sp}`);
     add('<h3 class="sub">Percorso</h3>');
     const ol = add('<ol class="path"></ol>');
     o.anchors.forEach((a, i) => {
