@@ -111,11 +111,21 @@ function routeIn(doc, mouths) {
   } finally { d?.delete(); m?.delete(); }
 }
 
+// Ready to run. Things that lie still are put to sleep to save work, and not everything can be there with
+// them: should that be the trouble, it runs with everything awake. A test must always start.
+export function simulate(doc) {
+  try { return new Sim(doc); } catch (e) {
+    if (!doc.parts.some((p) => p.toy)) throw e;
+    console.warn('Sonno spento:', e);
+    return new Sim(doc, { awake: true });
+  }
+}
+
 export class Sim {
-  constructor(doc) {
+  constructor(doc, opts = {}) {
     this.doc = doc;
     // pass 1: measure the rest length of every string in the design pose
-    const first = buildMJCF(doc);
+    const first = buildMJCF(doc, opts);
     const m1 = mj.MjModel.from_xml_string(first.xml);
     const d1 = new mj.MjData(m1);
     this.strands = new Strands(mj, doc, first.meta);
@@ -128,7 +138,7 @@ export class Sim {
     }
     d1.delete(); m1.delete();
     // pass 2: the real model, with rope lengths and spring rest lengths baked in
-    const built = buildMJCF(doc, { lengths });
+    const built = buildMJCF(doc, { ...opts, lengths });
     this.xml = built.xml;
     this.meta = built.meta;
     this.warnings = built.warnings;
@@ -246,7 +256,10 @@ export class Sim {
       m.on = on;
       if (!on) for (const q of m.catches) { if (q.held) this.stir.add(q.body); q.held = false; q.f = null; this.data.eq_active[q.eq] = 0; }
     }
+    this.coast = [];
     for (const [pid, a] of Object.entries(this.servoId)) {
+      // out of gear while another motor turns it through a belt or a gear: at a standstill it would hold it back
+      if (!c.servo?.[pid] && this.meta.mates.some((l) => l.includes(pid) && l.some((q) => c.servo?.[q]))) { this.target.delete(a); this.coast.push([a, this.servoDof[pid]]); continue; }
       const w = this.meta.servos[pid].spin; // turning for ever: a speed in percent, reached in a tenth of a second
       if (w) set(a, (Math.max(-100, Math.min(100, c.servo?.[pid] ?? 0)) / 100) * w, w * 10);
       else set(a, ((c.servo?.[pid] ?? 0) * Math.PI) / 180, this.meta.servos[pid].speed, pid);
@@ -284,7 +297,8 @@ export class Sim {
     const D = this.data, P = D.xpos, Q = D.xquat, a = m.body, b = q.body;
     const inv = [Q[4 * a], -Q[4 * a + 1], -Q[4 * a + 2], -Q[4 * a + 3]], qb = [0, 1, 2, 3].map((k) => Q[4 * b + k]);
     const rel = qRot(inv, [0, 1, 2].map((k) => P[3 * b + k] - P[3 * a + k]));
-    this.model.eq_data.set([0, 0, 0, ...rel, ...qMul(inv, qb), 1], 11 * q.eq);
+    const E = this.model.eq_data, wide = E.length / this.model.neq; // numbers kept for each bond: it changes from one MuJoCo to the next
+    E.set([0, 0, 0, ...rel, ...qMul(inv, qb), 1], wide * q.eq);
     D.eq_active[q.eq] = 1; q.held = true; q.f = null;
   }
   // What a magnet is holding: ids of the pieces.
@@ -310,6 +324,7 @@ export class Sim {
         ctrl[a] += go;
         if (reel.has(a)) this.travel += Math.abs(go) / 0.008;
       }
+      for (const [a, d] of this.coast) ctrl[a] = qvel[d];
       for (const r of this.reels) if (r.stop && this.left(r) < 0) ctrl[r.a] = Math.max(ctrl[r.a], L[r.t] - r.give / 2); // up there: hold it, no more
       const before = tids.map(([, t]) => L[t]);
       if (this.stir.size) { // the least touch wakes them

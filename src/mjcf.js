@@ -395,11 +395,12 @@ export function buildMJCF(doc, opts = {}) {
       return { on: e.a === c ? e.b : e.a, joint: e.joint.name, s: vdot(e.joint.axis, n) * parent.get(kid).sign * (kid === c ? 1 : -1) };
     });
   };
-  const geared = new Set();
+  const geared = new Set(), linked = []; // linked: joints that can only turn together
+  let sleepy = !opts.awake && doc.parts.some((p) => p.toy);
   for (const [a, b] of meshes(doc)) {
     const A = turnsOn(a), B = turnsOn(b), p = A.find((x) => B.some((y) => y.on === x.on)), q = p && B.find((y) => y.on === p.on), k = p && [p.joint, q.joint].sort().join();
     if (!p || p.joint === q.joint || geared.has(k)) continue;
-    geared.add(k);
+    geared.add(k); linked.push([p.joint, q.joint]);
     eqXml.push(`<joint joint1="${p.joint}" joint2="${q.joint}" polycoef="0 ${f((-rimSize(b) / rimSize(a)) * p.s * q.s)} 0 0 0"/>`);
   }
 
@@ -428,6 +429,13 @@ export function buildMJCF(doc, opts = {}) {
       for (const [k, sg] of [[i, 1], [i + 1, -1]]) for (const j of chain[k]) terms.set(j.joint, (terms.get(j.joint) || 0) + sg * S[k] * mm(R[k]) * j.s);
       const list = [...terms].filter(([, c]) => Math.abs(c) > 1e-9);
       if (!list.length) continue;
+      linked.push(list.map(([j]) => j));
+      if (list.length < 3) { // as with gears
+        const [[a, p], [b, q] = []] = list;
+        eqXml.push(`<joint joint1="${a}"${b ? ` joint2="${b}"` : ''} polycoef="0 ${b ? f(-q / p) : 0} 0 0 0"/>`);
+        continue;
+      }
+      sleepy = false; // MuJoCo cannot put anything to sleep next to this one
       const name = `belt${s.id}_${i}`;
       tendonXml.push(`<fixed name="${name}">${list.map(([j, c]) => `<joint joint="${j}" coef="${f(c * 1000)}"/>`).join('')}</fixed>`);
       eqXml.push(`<tendon tendon1="${name}" polycoef="0 0 0 0 0"/>`);
@@ -452,12 +460,20 @@ export function buildMJCF(doc, opts = {}) {
   }
 
   const ramps = doc.parts.filter((p) => p.ramp);
+  // motors that turn together, through belts and gears
+  meta.mates = [];
+  for (const l of linked) {
+    const with_ = meta.mates.filter((m) => l.some((j) => m.has(j)));
+    meta.mates = [...meta.mates.filter((m) => !with_.includes(m)), new Set([...l, ...with_.flatMap((m) => [...m])])];
+  }
+  meta.mates = meta.mates.map((m) => Object.keys(meta.servos).filter((id) => meta.servos[id].spin && m.has(meta.servos[id].joint))).filter((l) => l.length > 1);
+
   const g = doc.settings?.gravity === false ? '0 0 0' : '0 0 -9.81';
   // Loose things that lie still are left out of the sums until something touches them: a playground
   // full of crates costs a fifth of what it would.
   const xml = `<mujoco model="robotbuilder">
   <compiler angle="radian" autolimits="true"/>
-  <option timestep="0.0005" integrator="implicitfast" gravity="${g}">${doc.parts.some((p) => p.toy) ? '<flag sleep="enable"/>' : ''}</option>
+  <option timestep="0.0005" integrator="implicitfast" gravity="${g}">${sleepy ? '<flag sleep="enable"/>' : ''}</option>
   <size memory="40M"/>
   <default>
     <joint solreflimit="0.002 1" solimplimit="0.99 0.999 0.001"/>

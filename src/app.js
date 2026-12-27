@@ -4,7 +4,7 @@ import { createWorld } from './world.js';
 import { challengeDoc } from './challenges.js';
 import { View, THREE, stringColor } from './scene.js';
 import { ViewCube } from './viewcube.js';
-import { initPhysics, Sim, stringRoute } from './physics.js';
+import { initPhysics, simulate, stringRoute } from './physics.js';
 import { struck } from './rope.js';
 import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
 import { pictures } from './pictures.js';
@@ -274,7 +274,7 @@ function runPreview() {
   let warnings = [];
   try {
     if (S.doc.parts.length || S.doc.strings.length) {
-      S.preview = new Sim(S.doc);
+      S.preview = simulate(S.doc);
       warnings = S.preview.warnings;
     }
   } catch (e) {
@@ -327,7 +327,7 @@ function startSim() {
   if (S.mode === 'run') { S.paused = !S.paused; syncRunUI(); return; }
   cancelDrafts();
   try {
-    S.sim = new Sim(S.doc);
+    S.sim = simulate(S.doc);
   } catch (e) {
     toast('Non riesco a simulare: ' + String(e.message || e).split('\n')[0]);
     return;
@@ -3596,7 +3596,7 @@ $('btnExportJson').onclick = () => {
 };
 $('btnExportMjcf').onclick = () => {
   try {
-    const sim = new Sim(S.doc);
+    const sim = simulate(S.doc);
     const xml = sim.xml;
     sim.dispose();
     saveFile(slug(S.projectName) + '.xml', xml, 'application/xml');
