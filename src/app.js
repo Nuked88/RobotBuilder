@@ -86,7 +86,7 @@ const HINTS = {
   pin: 'Clicca un foro per metterci un perno: unisce il pezzo con quello che c\'è dietro. Clicca un perno esistente per <b>cambiarne il tipo</b>.',
   servo: 'Clicca un foro per montarci il <b>servo</b>: l\'albero esce verso di te. <b>R</b> gira il corpo. Poi appoggia una trave o un blocco sull\'albero: è quello che il servo fa girare.',
   pulley: 'Clicca un foro per montarci una <b>puleggia</b>: il filo ci gira attorno e cambia direzione.',
-  string0: 'Clicca il punto di partenza del filo: un <b>verricello</b> (filo motorizzato) o un foro. Per un <b>anellino</b> punta <b>di fianco alla trave</b>: si aggancia da solo.',
+  string0: 'Clicca il punto di partenza del filo: un <b>verricello</b> (filo motorizzato), un foro o una puleggia. Per un <b>anellino</b> punta <b>di fianco alla trave</b>: si aggancia da solo.',
   string1: 'Clicca in ordine i punti da cui passa: fori, <b>anellini</b> (punta di fianco alla trave), pulegge (dal <b>lato</b> in cui vuoi il filo). I numeri mostrano il percorso. <b>Backspace</b> toglie l\'ultimo punto, doppio clic o <b>Invio</b> chiude, <b>Esc</b> annulla.',
   winch: 'Clicca un foro per montare un <b>verricello</b>: poi partici con un filo e lo comandi con lo slider.',
   erase: 'Clicca quello che vuoi togliere.',
@@ -942,9 +942,9 @@ function wayOf(list, kind, touch = true) {
   const key = view.edition + kind + touch + JSON.stringify(list), known = ways.get(key);
   if (known) return known;
   if (ways.size > 30) ways.clear();
-  const at = (a) => anchorPos(S.doc, a), end = list[list.length - 1];
+  const at = (a) => anchorPos(S.doc, a), last = list.length - 1;
   // no string can end on a pulley or between two: until it goes on, it stops there
-  const full = passing(end) && at(end) ? [...list.slice(0, -1), pointAnchor(at(end))] : list;
+  const full = list.map((a, i) => ((i === last || !i) && passing(a) && at(a) ? pointAnchor(at(a)) : a));
   const real = isRod(kind) ? null : stringRoute(S.doc, full, kind, touch);
   const way = { list, pts: real || full.map(at).filter(Boolean).map((p) => [p.x, p.y, p.z]), on: real ? real.on : null };
   ways.set(key, way);
@@ -1247,19 +1247,21 @@ function clickStringRaw(dbl) {
   const a = targetToAnchor(h, S.stringDraft?.kind || S.stringKind);
   if (!S.stringDraft) {
     if (!a) return;
-    if (passing(a)) { toast('Il filo deve partire da un foro o da un verricello.'); return; }
     S.stringDraft = { kind: S.stringKind, anchors: [a] };
     updateHint();
     return;
   }
   const list = S.stringDraft.anchors;
-  if (!list.length && passing(a)) { toast('Il filo deve partire da un foro, un anellino o un verricello.'); return; }
   const last = list[list.length - 1];
   const again = a && sameAnchor(a, last);
   if (again && a.t === 'pulley') { if (S.world) flipSide(list, list.length - 1); else list[list.length - 1] = a; return; } // clicked the same pulley: just change side
   if (again && a.t === 'gap') return;
   if (again && (S.world || isRod(S.stringDraft.kind)) && list.length < 2) return; // a double click on the start is no string
-  if (a && !again) { (S.stringDraft.steps ||= []).push(list.length); list.push(...threading(last, a)); }
+  // Begun on a pulley: the first place it is tied to is one end, and from the pulley it goes on to the other.
+  const lead = !!a && !passing(a) && list.length > 0 && list.every(passing);
+  if (performance.now() - S.stringDraft.turned < 450 && sameAnchor(a, list[0])) return; // the second half of a double click there
+  if (a && !again) { (S.stringDraft.steps ||= []).push(list.slice()); list.push(...threading(last, a)); }
+  if (lead) { turnDraft(); return; }
   S.stringDraft.anchors = fitSides(list);
   const finish = dbl || again || (a && a.t === 'winch' && list.length > 1) || (a && !passing(a) && S.stringDraft.grow?.once) || (isRod(S.stringDraft.kind) && list.length > 1);
   if (finish) finishString();
@@ -1272,11 +1274,21 @@ function threading(last, a) {
   for (let i = last.i + way; way && i !== a.i; i += way) out.push({ ...a, i });
   return [...out, a];
 }
+// The string being drawn goes on from its other end.
+function turnDraft() {
+  const d = S.stringDraft;
+  d.anchors = fitSides([...d.anchors].reverse());
+  d.turned = performance.now();
+  if (S.world) toast('Un capo è legato. Ora l\'altro: guarda dove deve arrivare e clicca.');
+  updateHint(); updateNodes();
+}
+// Can it be told to? What a winch pulls starts at its drum, so not from there.
+const canTurn = () => { const d = S.stringDraft; return !!d?.turned && d.anchors.length > 1 && !d.anchors.every(passing) && d.anchors[0].t !== 'winch'; };
 // Takes back the last click, with all the eyelets it went through.
 function undoPoint() {
   const d = S.stringDraft, n = d.anchors.length;
   if (d.grow && n <= d.grow.base) { S.stringDraft = null; return; } // nothing added yet: the string stays as it was
-  d.anchors.length = Math.max(d.grow?.base || 0, Math.min(n - 1, d.steps?.pop() ?? n - 1));
+  d.anchors = d.steps?.pop() || d.anchors.slice(0, -1);
 }
 // A string goes on from one of its ends: it goes back to being drawn, laid out so that the end you hold
 // comes last. With `keep` that end stays tied where it is and the string runs on from there; without, it
@@ -1316,9 +1328,11 @@ function finishString(leaving = false) {
   const d = S.stringDraft;
   const by = d?.anchors[d.anchors.length - 1];
   if (!leaving && S.world && passing(by)) { toast(`Il filo è ${by.t === 'gap' ? 'tra le due pulegge' : 'attorno alla puleggia'}: ora guarda dove deve arrivare e clicca.`); return; }
+  if (!leaving && d?.anchors.length > 1 && passing(d.anchors[0]) && !passing(by)) { turnDraft(); return; } // the end left on the pulley is still to be tied
   S.stringDraft = null;
   if (!d) return;
-  while (passing(d.anchors[d.anchors.length - 1])) d.anchors.pop();
+  while (d.anchors.length && passing(d.anchors[d.anchors.length - 1])) d.anchors.pop();
+  while (d.anchors.length && passing(d.anchors[0])) d.anchors.shift();
   if (d.grow) {
     const old = d.anchors.length > d.grow.base && S.doc.strings.find((x) => x.id === d.replaceId);
     if (old) { pushUndo(); d.anchors = fitSides(d.anchors); old.anchors = d.grow.back ? d.anchors.reverse() : d.anchors; S.selected = old.id; S.multi = []; commit(); }
@@ -2464,7 +2478,8 @@ function flipNode() {
 function stringClickText(a) {
   const list = S.stringDraft?.anchors || [];
   if (isRod(S.stringDraft?.kind || S.stringKind)) return !list.length ? 'Un capo qui' : sameAnchor(a, list[0]) ? 'Ora guarda dove arriva' : 'L\'altro capo qui';
-  if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : passing(a) ? 'Non si parte da una puleggia' : '1 · lega qui l\'inizio';
+  if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : a.t === 'gap' ? '1 · comincia tra le due pulegge' : a.t === 'pulley' ? '1 · comincia dalla puleggia' : '1 · lega qui l\'inizio';
+  if (!passing(a) && list.every(passing)) return 'Lega qui un capo';
   const n = list.length + 1, last = list[list.length - 1];
   if (S.stringDraft.grow?.once && !passing(a)) return 'Legalo qui';
   if (a.t === 'gap') return sameAnchor(a, last) ? 'Ora guarda dove prosegue' : `${n} · passa tra le due pulegge`;
@@ -3507,7 +3522,7 @@ const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin,
 const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
-  finishString, undoPoint, growString, wrapEnd, endHere, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
+  finishString, undoPoint, canTurn, turnDraft, growString, wrapEnd, endHere, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: openChallenge, restart,
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); schedulePreview(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });

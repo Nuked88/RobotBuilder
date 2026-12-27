@@ -41,7 +41,7 @@ export const forTouch = (t) => RULES.reduce((s, [a, b]) => s.replace(a, b), t);
 // What a button says, from what the key next to it does.
 const NAMES = {
   'torna a costruire': 'Costruisci', 'sali e guida': 'Sali', 'metti nel garage': 'Garage', 'prendi tutta la macchina': 'Prendi tutta', 'accendi la calamita': 'Calamita', 'spegni la calamita': 'Spegni calamita',
-  'pezzi e garage': 'Pezzi', veloce: 'Turbo', 'chiudi la guida': 'Chiudi guida', 'toglila dal filo': 'Togli', 'ruota di lato': 'Di lato', 'inclina di poco': 'Inclina', 'finisci qui': 'Finisci', 'tienilo dov\'era e allunga': 'Allunga', allungalo: 'Allunga', 'allunga quello che finisce qui': 'Allunga filo', 'togli l\'ultimo punto': 'Togli punto', 'gira attorno alla puleggia': 'Attorno', 'passa tra le due pulegge': 'In mezzo', 'puleggia dall\'altra parte': 'Altro lato', 'dall\'altra parte': 'Altro lato',
+  'pezzi e garage': 'Pezzi', veloce: 'Turbo', 'chiudi la guida': 'Chiudi guida', 'toglila dal filo': 'Togli', 'ruota di lato': 'Di lato', 'inclina di poco': 'Inclina', 'finisci qui': 'Finisci', 'tienilo dov\'era e allunga': 'Allunga', allungalo: 'Allunga', 'allunga quello che finisce qui': 'Allunga filo', 'togli l\'ultimo punto': 'Togli punto', 'gira attorno alla puleggia': 'Attorno', 'passa tra le due pulegge': 'In mezzo', 'passa all\'altro capo': 'Altro capo', 'puleggia dall\'altra parte': 'Altro lato', 'dall\'altra parte': 'Altro lato',
 };
 const CODES = { Shift: 'turbo', Spazio: 'Space', Invio: 'Enter', Esc: 'Escape', L: 'left', D: 'right', W: 'wheel' };
 const up = (t) => t[0].toUpperCase() + t.slice(1);

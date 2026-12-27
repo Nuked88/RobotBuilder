@@ -511,8 +511,8 @@ export function createWorld(api) {
     if (!d) return;
     if (d.grow) { api.finishString(true); api.select(null); return; }
     if (RODS[d.kind]) { S.stringDraft = null; api.updateNodes(); api.clearGhost(); return; }
-    const tied = d.anchors.findLastIndex((a) => !passing(a)) + 1, n = count();
-    if (tied > 1) { newFrom = S.doc.nextId; api.finishString(); if (count() !== n) afterBuild(n); else api.select(null); api.toast(`Filo teso tra ${tied} punti. Z lo toglie.`); }
+    const tied = d.anchors.findLastIndex((a) => !passing(a)) - d.anchors.findIndex((a) => !passing(a)) + 1, n = count(), one = !d.anchors.some((a) => !passing(a));
+    if (tied > 1 && !one) { newFrom = S.doc.nextId; api.finishString(true); if (count() !== n) afterBuild(n); else api.select(null); api.toast(`Filo teso tra ${tied} punti. Z lo toglie.`); }
     else { half = { d, undo: S.undo }; S.stringDraft = null; api.updateNodes(); api.clearGhost(); if (d.anchors.length) api.toast('Il filo ti aspetta: riprendi il Filo e continua da dove eri.'); }
   }
   const count = () => S.doc.parts.length + S.doc.pins.length + S.doc.pulleys.length + S.doc.winches.length + S.doc.strings.length;
@@ -724,6 +724,7 @@ export function createWorld(api) {
   // On from an end that stays where it is: the one in your hand, the one you look at, or the one tied
   // where the string you hold would begin. False if there is none.
   function extend() {
+    if (api.canTurn()) { api.turnDraft(); sound('pick'); drawTip(); return true; }
     const d = S.nodeDrag, t = d?.end ? { id: d.sid, i: d.i } : d ? null : S.strand?.end ? S.strand : item()?.tool === 'string' && !RODS[item().kind] && !S.stringDraft && !w.step ? api.endHere() : null;
     if (!t || RODS[S.doc.strings.find((s) => s.id === t.id)?.kind]) return false;
     if (!api.growString(t.id, t.i, true)) { sound('no'); api.toast('Da questo capo tira il verricello: allunga il filo dall\'altro capo.'); return true; }
@@ -1194,7 +1195,7 @@ export function createWorld(api) {
     if (S.stringDraft && RODS[S.stringDraft.kind]) return [it.name, [['L', S.hover ? 'finisce qui' : 'guarda dove deve arrivare'], ['D', 'annulla']]];
     if (S.stringDraft) {
       const l = S.stringDraft.anchors, n = l.length, g = growing(), round = passing(l[n - 1]), here = S.hover, more = !g || n > g.base;
-      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n && (!here || (round && !api.newPoint())) ? 'guarda dove deve arrivare' : here?.t === 'gap' && n ? 'passa tra le due pulegge' : here?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
+      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n && (!here || (round && !api.newPoint())) ? 'guarda dove deve arrivare' : here?.t === 'gap' && n ? 'passa tra le due pulegge' : here?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n && l.every(passing) ? 'lega qui un capo' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ...(api.canTurn() ? [['T', 'passa all\'altro capo']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
     }
     if (S.rimDraft && it.tool === 'pulley') return [`Puleggia Ø ${S.rimDraft.size * 2}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.rimDraft && S.gear) return [`Ingranaggio ${GEARS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirlo, in giù per rimpicciolirlo'], ['D', 'annulla']]];

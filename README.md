@@ -58,7 +58,7 @@ Un filo già teso si riprende da un capo. Con la mano il sinistro lo stacca e lo
 
 **Ruote.** Ce ne sono cinque misure, da 24 a 88 mm. Tenendo premuto mentre ne posi una la ingrandisci guardando in su o di lato, la rimpicciolisci guardando in giù, e la misura resta nella barra per le prossime. Sul prato R la gira e T la sdraia. Su un albero o un foro la direzione la decide lui, quindi lì R e T girano il motore o il pezzo che la porta. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
 
-**Pulegge.** Da 8 a 48 mm: tieni premuto mentre ne posi una per cambiare misura. In prova girano col filo che ci passa, e così il tamburo del verricello. Per far passare un filo tra due pulegge vicine clicca nello spazio in mezzo: in prova ci resta dentro e si appoggia a quella verso cui tira.
+**Pulegge.** Da 8 a 48 mm: tieni premuto mentre ne posi una per cambiare misura. In prova girano col filo che ci passa, e così il tamburo del verricello. Per far passare un filo tra due pulegge vicine clicca nello spazio in mezzo: in prova ci resta dentro e si appoggia a quella verso cui tira. Puoi anche cominciare un filo da una puleggia: leghi prima un capo e poi l'altro.
 
 **Ingranaggi.** Quattro misure, da 16 a 64 denti. Accanto a un altro ingranaggio prendono da soli la misura che ingrana. Due che si toccano girano al contrario, nel rapporto dei loro denti: un piccolo che ne muove uno grande lo fa girare più piano e con più forza. Quelli sullo stesso perno girano insieme, e la guida con W A S D tiene conto di tutto il treno.
 
