@@ -1,6 +1,6 @@
 // On board: you sit on your machine while it runs, see it from behind and drive its wheels.
 import { THREE } from './scene.js';
-import { isBlock, isSpin, isServo, docBounds, partPose, shaftMembers, qMul, qInv, qRot } from './model.js';
+import { isBlock, isSpin, isServo, docBounds, partPose, drives, qMul, qInv, qRot } from './model.js';
 import { steering, mix } from './ride.js';
 import { groundAt } from './terrain.js';
 import { softBox } from './shapes.js';
@@ -35,11 +35,11 @@ export function createRide({ S, view, moveSet }) {
       if (!p || p.toy) return 'toy';
       return S.sim.model.body_weldid[S.sim.bodyId[id]] === 0 && !ride.wheelsOf(id).length ? 'ground' : null;
     },
-    wheelsOf(id) { const set = new Set(moveSet(id, true).map((o) => o.id)); return S.doc.parts.filter((p) => set.has(p.id) && isSpin(p) && shaftMembers(S.doc, p).length); },
+    wheelsOf(id) { const set = new Set(moveSet(id, true).map((o) => o.id)); return S.doc.parts.filter((p) => set.has(p.id) && isSpin(p) && drives(S.doc, p)); },
     // The nearest machine with wheels around a point, for whoever is not aiming well.
     nearest(pos, max) {
       let best = null;
-      for (const p of S.doc.parts) if (isSpin(p) && shaftMembers(S.doc, p).length) { const d = view.objects.get(p.id).group.position.distanceTo(pos); if (d < max && (!best || d < best.d)) best = { id: p.id, d }; }
+      for (const p of S.doc.parts) if (isSpin(p) && drives(S.doc, p)) { const d = view.objects.get(p.id).group.position.distanceTo(pos); if (d < max && (!best || d < best.d)) best = { id: p.id, d }; }
       return best?.id;
     },
     start(id, look) {

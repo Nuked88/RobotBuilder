@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  motorName, anchorPos, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, gapOf, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
+  motorName, anchorPos, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, gapOf, beltOf, axleOf, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 import { passages } from './rope.js';
@@ -49,10 +49,16 @@ export function buildMJCF(doc, opts = {}) {
   const partById = new Map(doc.parts.map((p) => [p.id, p]));
   const poses = new Map([[G, IDENT]]);
   for (const p of doc.parts) poses.set(p.id, partPose(p));
+  // A pulley only guides a string, and needs no body of its own. In a belt, or on the shaft of a motor, it
+  // turns for real: it is one more piece, w and its number.
+  const belts = doc.strings.filter((s) => s.loop).map((s) => ({ s, ...beltOf(doc, s) })).filter((b) => b.wheels);
+  const spools = new Map();
+  for (const w of doc.pulleys) if (belts.some((b) => b.wheels.includes(w)) || mountOf(doc, w).shaft) { const q = { id: `w${w.id}`, type: 'spool', w }; spools.set(w, q); poses.set(q.id, { pos: arr(wheelWorld(w)), quat: [1, 0, 0, 0] }); }
+  const bits = [...doc.parts, ...spools.values()];
 
   // ---- rigid clusters -----------------------------------------------------
   const up = new Map([[G, G]]);
-  for (const p of doc.parts) up.set(p.id, p.id);
+  for (const p of bits) up.set(p.id, p.id);
   const find = (a) => { while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
   const union = (a, b) => { a = find(a); b = find(b); if (a === b) return; if (b === G) up.set(a, b); else up.set(b, a); };
   const key = (e) => (e.kind === 'board' ? G : e.part.id);
@@ -69,14 +75,26 @@ export function buildMJCF(doc, opts = {}) {
   const driven = new Map();
   for (const s of doc.parts) {
     if (!isServo(s)) continue;
-    const mem = shaftMembers(doc, s);
+    const mem = [...shaftMembers(doc, s), ...[...spools.values()].filter((q) => { const m = mountOf(doc, q.w); return m.shaft && m.part === s; })];
     driven.set(s, mem);
     for (let k = 1; k < mem.length; k++) union(mem[0].id, mem[k].id);
     if (!mem.length) warnings.push({ level: 'info', text: isServo(s) && servoSpec(s)?.spin ? `Il motore ${s.model} non muove niente: metti una ruota sul suo albero.` : `Il servo ${s.model} non muove niente: metti una trave o un blocco sul suo albero.`, ids: [s.id] });
   }
 
+  // what each pulley of a belt turns with: the wheel on its axle, or the piece that turns there; not one that
+  // another pulley of the belt stands on, or it would hold the belt still. The others run free.
+  const idle = [];
+  const mountKey = (w) => { const m = mountOf(doc, w); return m.kind === 'part' ? m.part.id : G; };
+  for (const [w, q] of spools) {
+    const { servo, wheels, parts } = axleOf(doc, w), others = belts.filter((b) => b.wheels.includes(w)).flatMap((b) => b.wheels.filter((o) => o !== w).map((o) => find(mountKey(o))));
+    const with_ = servo || wheels[0] || parts.find((p) => find(p.id) !== find(G) && !others.includes(find(p.id)));
+    if (!servo && with_) union(with_.id, q.id);
+    if (!with_) idle.push(q);
+    meta.pulleys[w.id] = { turns: with_ ? with_.id : null };
+  }
+
   // everything that can move lies in upright planes
-  const flat = doc.parts.every((p) => (isBeam(p) && fam(p) === 'y') || find(p.id) === find(G));
+  const flat = doc.parts.every((p) => (isBeam(p) && fam(p) === 'y') || find(p.id) === find(G)) && [...spools.keys()].every((w) => fam(w) === 'y');
 
   // ---- hinges between clusters ---------------------------------------------
   const edges = [];
@@ -110,10 +128,12 @@ export function buildMJCF(doc, opts = {}) {
     if (!ok) warnings.push({ level: 'warn', text: `${motorName(s)} è incollato al pezzo che dovrebbe muovere: allontanali o togli la colla dal blocco.`, ids: [s.id] });
   }
 
+  for (const q of idle) link(mountKey(q.w), q.id, { id: q.id, kind: 'spool', obj: { free: true }, rolls: true, pos: poses.get(q.id).pos, axis: NVEC[fam(q.w)], name: `pulj${q.w.id}` });
+
   // ---- spanning forest, grounded first -------------------------------------
   const gc = find(G);
   const members = new Map();
-  for (const p of doc.parts) { const c = find(p.id); if (!members.has(c)) members.set(c, []); members.get(c).push(p); }
+  for (const p of bits) { const c = find(p.id); if (!members.has(c)) members.set(c, []); members.get(c).push(p); }
   const parent = new Map(); // cluster -> {edge, sign}
   const children = new Map();
   const visited = new Set();
@@ -144,7 +164,7 @@ export function buildMJCF(doc, opts = {}) {
   }
   // crates and balls are meant to be loose, and so is whatever stands on wheels
   const rolls = (c) => members.get(c).some((p) => p.wheel && !p.gear) || (children.get(c) || []).some(rolls);
-  const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy) && !rolls(c));
+  const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy || p.w) && !rolls(c));
   if (adrift.length) warnings.push({ level: 'warn', text: `${adrift.length === 1 ? 'Un pezzo non è fissato' : adrift.length + ' pezzi non sono fissati'} alla base: ${adrift.length === 1 ? 'cadrà' : 'cadranno'}.`, ids: adrift.map((c) => members.get(c)[0].id) });
 
   const bodyName = (id) => `part${id}`;
@@ -155,14 +175,14 @@ export function buildMJCF(doc, opts = {}) {
   const extras = new Map([[G, []]]);
   let reached = null; // one point on every body, for the strings that touch things
   const reachAll = () => (reached ||= [addSite(G, [0, 0, 0]), ...[...members.keys()].filter((c) => c !== gc).map((c) => addSite(repOf(c), poses.get(repOf(c)).pos)), addSite(G, [0, 0, 0])].map((n) => `<site site="${n}"/>`).join(''));
-  for (const p of doc.parts) extras.set(p.id, []);
+  for (const p of bits) extras.set(p.id, []);
   const mountNode = (item) => {
     const mt = mountOf(doc, item);
     return mt.kind === 'part' ? mt.part.id : G;
   };
   for (const pul of doc.pulleys) {
-    const node = mountNode(pul);
-    meta.pulleys[pul.id] = { node };
+    const node = spools.get(pul)?.id ?? mountNode(pul);
+    meta.pulleys[pul.id] = { ...meta.pulleys[pul.id], node: mountNode(pul), body: spools.has(pul) ? bodyName(node) : null };
     const pose = poses.get(node);
     const c = localPt(pose, arr(wheelWorld(pul)));
     const ax = localDir(pose, NVEC[fam(pul)]);
@@ -179,7 +199,12 @@ export function buildMJCF(doc, opts = {}) {
     extras.get(node).push(`<site name="${name}" pos="${fm(localPt(poses.get(node), Array.isArray(p) ? p : arr(p)))}" size="0.0008"/>`);
     return name;
   };
+  for (const { s, wheels } of belts) { // the pull of a belt keeps its pulleys from drifting apart: see below
+    const at = wheels.map((w) => addSite(mountNode(w), wheelWorld(w)));
+    meta.strings[s.id] = { tendon: `str${s.id}`, legs: [], gaps: [], size: at.length + 1, kind: s.kind, winch: null, wind: 1, belt: wheels.map((w) => `pul${w.id}`), sites: [...at, at[0]] };
+  }
   for (const s of doc.strings) {
+    if (s.loop) continue;
     const items = [];
     const point = (node, p) => items.push({ kind: 'site', node, p, name: addSite(node, p) });
     let winch = null;
@@ -285,6 +310,7 @@ export function buildMJCF(doc, opts = {}) {
   const out = [];
   const indent = (d) => '  '.repeat(d);
   const partGeom = (part) => {
+    if (part.w) return ''; // a pulley: its round is among the extras
     if (isBlock(part)) {
       const h = part.s.map((n) => (n * P) / 2 - 0.05), c = part.s.map((n) => ((n - 1) * P) / 2);
       if (part.toy === 'ball') return `<geom name="geom${part.id}" type="sphere" size="${fm([h[0]])}" pos="${fm(c)}" mass="${f(part.mass / 1000)}" condim="6" friction="1 0.002 0.0003" contype="1" conaffinity="65535"/>`;
@@ -375,6 +401,42 @@ export function buildMJCF(doc, opts = {}) {
     if (!p || p.joint === q.joint || geared.has(k)) continue;
     geared.add(k);
     eqXml.push(`<joint joint1="${p.joint}" joint2="${q.joint}" polycoef="0 ${f((-rimSize(b) / rimSize(a)) * p.s * q.s)} 0 0 0"/>`);
+  }
+
+  // ---- belts: what runs over one pulley runs over the next. Each one's turning is measured from the piece
+  // that keeps them at their distance, through the hinges it has on its own axis.
+  for (const { s, wheels, R, S, n } of belts) {
+    const info = meta.strings[s.id];
+    const from = wheels.map((w) => { // cluster -> how the pulley turns as seen from there: [{joint, s}]
+      const out = new Map([[find(spools.get(w).id), []]]), queue = [...out.keys()], hub = poses.get(spools.get(w).id).pos;
+      while (queue.length) {
+        const c = queue.shift();
+        for (const e of edges) {
+          const o = e.a === c ? e.b : e.b === c ? e.a : null;
+          if (o === null || !e.used || out.has(o) || Math.abs(Math.abs(vdot(e.joint.axis, n)) - 1) > 1e-6 || Math.hypot(...vcross(vsub(hub, e.joint.pos), n)) > 0.5) continue;
+          const kid = parent.get(e.b)?.edge === e ? e.b : e.a;
+          out.set(o, [...out.get(c), { joint: e.joint.name, s: vdot(e.joint.axis, n) * parent.get(kid).sign * (kid === c ? 1 : -1) }]);
+          queue.push(o);
+        }
+      }
+      return out;
+    });
+    const base = [...from[0].keys()].find((c) => from.every((f) => f.has(c)));
+    const chain = from.map((f, i) => (base !== undefined ? f.get(base) : f.get(find(mountKey(wheels[i]))) || []));
+    for (let i = 0; i + 1 < wheels.length; i++) {
+      const terms = new Map();
+      for (const [k, sg] of [[i, 1], [i + 1, -1]]) for (const j of chain[k]) terms.set(j.joint, (terms.get(j.joint) || 0) + sg * S[k] * mm(R[k]) * j.s);
+      const list = [...terms].filter(([, c]) => Math.abs(c) > 1e-9);
+      if (!list.length) continue;
+      const name = `belt${s.id}_${i}`;
+      tendonXml.push(`<fixed name="${name}">${list.map(([j, c]) => `<joint joint="${j}" coef="${f(c * 1000)}"/>`).join('')}</fixed>`);
+      eqXml.push(`<tendon tendon1="${name}" polycoef="0 0 0 0 0"/>`);
+    }
+    const rest = L0[s.id];
+    // pulleys on pieces that go their own way: the belt holds them together, and an elastic one pulls them
+    const attrs = base !== undefined || rest === undefined ? '' : s.kind === 'elastic' ? ` damping="0.3" stiffness="${f(s.stiffness ?? 60)}" springlength="0 ${f(Math.max(0.001, rest - (s.pretension ?? 4) / 1000))}"` : ` damping="0.3" limited="true" range="0 ${f(rest + 0.0001)}"`;
+    tendonXml.push(`<spatial name="${info.tendon}" width="0.0006"${attrs}>${info.sites.map((q) => `<site site="${q}"/>`).join('')}</spatial>`);
+    info.held = base !== undefined;
   }
 
   // ---- magnets: one bond ready for every loose thing they could catch, off until they touch

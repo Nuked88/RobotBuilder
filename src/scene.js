@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
   P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
-  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, rampCorners, gearPhases, rimSize, isRod, footOf, RODS, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
+  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, rampCorners, gearPhases, rimSize, beltRoute, isRod, footOf, RODS, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -860,7 +860,7 @@ export class View {
     for (const s of doc.strings) {
       seen.add(s.id);
       let pts = paths?.get(s.id);
-      if (!pts) pts = s.anchors.map((a) => anchorPos(doc, a)).filter(Boolean).map((p) => [p.x, p.y, p.z]);
+      if (!pts) pts = (s.loop && beltRoute(doc, s)?.pts) || s.anchors.map((a) => anchorPos(doc, a)).filter(Boolean).map((p) => [p.x, p.y, p.z]);
       if (pts.length < 2) continue;
       let line = this.stringLines.get(s.id);
       if (!line) {
@@ -961,13 +961,14 @@ export class View {
       const wound = Math.max(0.6, Math.min(5, 1.6 + (sim ? (look.whole - L) / (2 * Math.PI * r) : 0)));
       if (end) path = reelOn([...path].reverse(), c, n, r, s.wind === -1 ? 1 : -1, wound).reverse(); else { path = reelOn(path, c, n, r, s.wind === -1 ? 1 : -1, wound); from = 1; }
     }
+    if (s.loop) { const p = pts.slip ?? 0, r = pts.round || 1; look.slid = sim && look.was !== undefined ? (look.slid || 0) + (p - look.was - Math.round((p - look.was) / r) * r) : 0; look.was = sim ? p : undefined; }
     let way = this.settleCord(look, ease(path, pts.loose), sim);
     if (spring) {
       const turns = look.whole / 2.6;
       if (pts.loose) way = coil(way, turns);
       else { const out = [path[0]]; for (let i = 1; i < path.length; i++) { const l = lengthOf([path[i - 1], path[i]]); if (l > 5) out.push(...coil([path[i - 1], path[i]], Math.max(2, Math.round((turns * l) / L))).slice(1)); else out.push(path[i]); } way = out; }
     }
-    cord.lay(way, { radius: spring ? 0.34 : CORD_R, from: from ? -lengthOf(way) : 0 });
+    cord.lay(way, { radius: spring ? 0.34 : CORD_R, from: s.loop ? -look.slid : from ? -lengthOf(way) : 0 });
   }
   settleCord(look, way, sim) {
     const N = 40, at = [0]; for (let i = 1; i < way.length; i++) at.push(at[i - 1] + Math.hypot(way[i][0] - way[i - 1][0], way[i][1] - way[i - 1][1], way[i][2] - way[i - 1][2]));
@@ -1097,11 +1098,12 @@ export class View {
   turnPulleys(s, line, pts, sim) {
     const ud = line.userData, tip = s.anchors[s.anchors.length - 1], drum = [s.anchors[0], tip].find((a) => a?.t === 'winch');
     if (!sim) { ud.ran = null; for (const id of s.anchors.flatMap((a) => [a.id, a.id2])) { const g = id !== undefined && this.objects.get(id)?.group.userData.spin; if (g) g.rotation.y = 0; } return; }
-    if (!drum && !pts.over?.length) { ud.ran = null; return; }
+    if (s.loop || (!drum && !pts.over?.length)) { ud.ran = null; return; }
     const acc = [0], back = drum === s.anchors[0]; // measured from an end that is tied, where nothing slides
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
     const total = acc[acc.length - 1], now = new Map(), v = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Quaternion();
-    const roll = (id, at, i, run) => { // `run` mm of string have gone by, forwards along the path
+    const roll = (id, at, i, run) => {
+      if (sim.meta.pulleys[id]?.body) return; // it turns by itself: see applySimPose // `run` mm of string have gone by, forwards along the path
       const o = this.objects.get(id)?.group, spin = o?.userData.spin;
       if (!spin) return;
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], r = Math.max(2, this.doc.pulleys.find((w) => w.id === id)?.r || 8);
@@ -1201,10 +1203,12 @@ export class View {
       o.group.position.set(pose.pos[0] * 1000, pose.pos[1] * 1000, pose.pos[2] * 1000);
       o.group.quaternion.set(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
     }
+    for (const w of this.doc.pulleys) { const a = sim.pulleyTurn(w.id), spin = this.objects.get(w.id)?.group.userData.spin; if (a !== null && spin) spin.rotation.y = -(w.dir || 1) * a; }
   }
 
   resetPose() {
     for (const p of this.doc.parts) { const o = this.objects.get(p.id); if (o) this.placePart(o.group, p); }
+    for (const w of this.doc.pulleys) { const spin = this.objects.get(w.id)?.group.userData.spin; if (spin) spin.rotation.y = 0; }
   }
 
   setHighlight(id, on, color = 0xffffff) {

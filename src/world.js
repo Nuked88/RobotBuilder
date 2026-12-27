@@ -6,7 +6,7 @@ import { THREE } from './scene.js';
 import { buildScenery, treeBoxes } from './scenery.js';
 import { groundAt, WORLD_EDGE } from './terrain.js';
 import {
-  P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, STRING_LABEL, RODS, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds, fam, NVEC,
+  P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, STRING_LABEL, stringLabel, RODS, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds, fam, NVEC,
   findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, GEARS, gearAt, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece, passing,
 } from './model.js';
 import { carveCell, extract, sceneTree } from './ops.js';
@@ -38,7 +38,7 @@ const pin = (type, tip, act) => ({ key: 'pin:' + type, tool: 'pin', pinType: typ
 const servo = (m) => ({ key: 'servo:' + m, tool: 'servo', model: m, name: motorName({ model: m }), tip: SERVO_MODELS[m].spin ? 'Gira senza fermarsi: mettici una ruota sull\'albero' : 'Va a un angolo e ci resta. Clic a terra o su un pezzo lo monta, R e T lo girano', act: 'monta' });
 const rim = (n) => ({ key: 'rim:' + n, tool: 'block', rim: n, name: 'Ruota ' + WHEELS[n], tip: 'Sull\'albero di un motore gira con lui, su un foro gira libera. Tieni premuto e tira per farla più grande', act: 'posa, tieni premuto per ingrandirla' });
 const gear = (n) => ({ key: 'gear:' + n, tool: 'block', rim: n, gear: true, name: 'Ingranaggio ' + GEARS[n], tip: 'Vicino a un altro prende da solo la misura che ingrana. Uno piccolo che ne muove uno grande dà più forza, al contrario più velocità', act: 'posa, tieni premuto per ingrandirlo' });
-const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro la monta. Tieni premuto e guarda in su per ingrandirla', act: 'monta su un foro' });
+const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro, un albero o una ruota. Tieni premuto e guarda in su per ingrandirla', act: 'monta su un foro' });
 const toy = (k) => ({ key: 'toy:' + k, tool: 'block', toy: k, name: TOYS[k].name, tip: 'Resta libera: nella prova la puoi spingere, alzare o buttare giù', act: 'posa' });
 const magnet = { key: 'magnet', tool: 'block', toy: 'magnet', name: 'Calamita', tip: 'Nella prova V la accende e la spegne: attira casse, palle e birilli e li tiene', act: 'attacca' };
 const ramp = { key: 'ramp', tool: 'block', toy: 'ramp', name: 'Rampa', tip: 'Sale nella direzione in cui guardi. Con F cambi lunghezza e altezza', act: 'posa, sale davanti a te' };
@@ -51,7 +51,7 @@ const CATALOG = [
   ['Ingranaggi', Object.keys(GEARS).map(Number).map(gear)],
   ['Motori', [...Object.keys(SERVO_MODELS).map(servo), { key: 'winch', tool: 'winch', name: 'Verricello', tip: 'Clic su un foro, poi facci partire un filo', act: 'monta su un foro' }, magnet]],
   ['Fili, molle e pulegge', [
-    { key: 'string', tool: 'string', kind: 'string', name: 'Filo', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' },
+    { key: 'string', tool: 'string', kind: 'string', name: 'Filo', tip: 'Clic sui punti in ordine, F per finire. Se torni sulla prima puleggia si chiude a cinghia', act: 'comincia da qui' },
     { key: 'elastic', tool: 'string', kind: 'elastic', name: 'Elastico', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' },
     { key: 'spring', tool: 'string', kind: 'spring', name: 'Molla', tip: 'Clic su un punto, clic su un altro. Spinge se la schiacci, tira se la allunghi', act: 'comincia da qui' },
     { key: 'piston', tool: 'string', kind: 'piston', name: 'Pistone', tip: 'Clic su un punto, clic su un altro. Nella prova un tasto lo allunga e uno lo accorcia', act: 'comincia da qui' }, ...PULLEY_SIZES.map(pulley)]],
@@ -410,7 +410,7 @@ export function createWorld(api) {
     }
     const o = f.obj;
     let name = o.name;
-    if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : STRING_LABEL[o.kind];
+    if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : stringLabel(o);
     const a = { ...hit, coll: f.coll, obj: o, name };
     if (f.coll === 'parts' && isBlock(o) && !onePiece(o) && !o.fixed && hit.point && !running()) {
       const s = view.pickSurface(x, y);
@@ -740,6 +740,8 @@ export function createWorld(api) {
   }
   const strung = () => {
     const { kind } = item();
+    const s = S.doc.strings[S.doc.strings.length - 1];
+    if (s?.loop) { sound('stick'); api.toast(api.beltTalk(s)); return; }
     if (!RODS[kind]) { api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.'); return; }
     sound('stick');
     if (told[kind]) return;
@@ -1031,6 +1033,11 @@ export function createWorld(api) {
     for (const [dx, dy] of SLACK) { const h = view.pickObject(cx() + dx, cy() + dy); if (h?.kind === 'part' && h.point) return h; }
     return null;
   }
+  // In a test: the piece you look at, or a pulley that turns by itself (its body is named after it, "w12").
+  function pickBody() {
+    const h = view.pickObject(cx(), cy());
+    return h?.kind === 'pulley' && h.point && S.sim.bodyId['w' + h.id] !== undefined ? { ...h, id: 'w' + h.id } : pickNear();
+  }
   // Slow motion, to see what really happens.
   function setSlow(on) {
     if ((S.speed < 1) === on) return;
@@ -1040,7 +1047,7 @@ export function createWorld(api) {
   const HANDS_OFF = 'In una sfida conta solo la tua macchina: muovila con i tasti dei motori.';
   // A piece stopped in mid-air, and everything that moves with it.
   const iced = new Set();
-  function mates(id) { const M = S.sim.model.body_weldid, of = (q) => M[S.sim.bodyId[q]], b = of(id); return S.doc.parts.filter((p) => of(p.id) === b).map((p) => p.id); }
+  function mates(id) { const M = S.sim.model.body_weldid, of = (q) => M[S.sim.bodyId[q]], b = of(id); return [...S.doc.parts.filter((p) => of(p.id) === b), ...S.doc.pulleys.filter((p) => of('w' + p.id) === b)].map((p) => p.id); }
   function thaw(id) {
     if (!S.sim.thaw(id)) return false;
     for (const q of mates(id)) { iced.delete(q); view.setHighlight(q, false); }
@@ -1059,8 +1066,8 @@ export function createWorld(api) {
   const told = {};
   function grab() {
     if (game.running) { api.toast(HANDS_OFF); return; }
-    const hit = pickNear();
-    if (hit?.kind !== 'part' || !hit.point) return;
+    const hit = pickBody();
+    if (!hit) return;
     thaw(hit.id);
     if (S.sim.model.body_weldid[S.sim.bodyId[hit.id]] === 0) { api.toast('Questo pezzo è fissato a terra. Prendi una parte che si muove.'); return; }
     const pose = S.sim.bodyPose(hit.id);
@@ -1190,12 +1197,12 @@ export function createWorld(api) {
       return [name, [['L', 'lascia qui'], ...(c.kind === 'wheel' ? [] : [['R', 'gira'], ['T', 'ribalta'], ['W', c.kind === 'beam' ? 'inclina di poco' : 'ruota di lato'], ['R + mouse', 'giralo come vuoi']]), ['D', 'annulla']]];
     }
     if (S.nodeDrag?.rod) { const d = S.nodeDrag, s = S.doc.strings.find((q) => q.id === d.sid); return [`Un capo ${s.kind === 'spring' ? 'della molla' : 'del pistone'}`, [...(!d.moved ? [['L', 'guarda dove deve arrivare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : 'mettilo qui']]), ['D', 'annulla']]]; }
-    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.now?.gap ? 'passa tra le due pulegge' : d.now?.wrap ? 'gira attorno alla puleggia' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.end && S.doc.strings.find((s) => s.id === d.sid)?.anchors[d.i]?.t !== 'winch' ? [['T', 'tienilo dov\'era e allunga']] : []), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
+    if (S.nodeDrag) { const d = S.nodeDrag; const loop = !!S.doc.strings.find((s) => s.id === d.sid)?.loop; return [loop ? 'Cinghia' : d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', loop ? 'guarda un\'altra puleggia e clicca' : 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? (loop ? 'toglila da qui' : 'toglilo dal filo') : d.now?.gap ? 'passa tra le due pulegge' : d.now?.wrap ? 'gira attorno alla puleggia' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.end && S.doc.strings.find((s) => s.id === d.sid)?.anchors[d.i]?.t !== 'winch' ? [['T', 'tienilo dov\'era e allunga']] : []), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
     if (S.draw) return [it.name, [['L', 'finisce qui'], ['Shift', 'angoli più fini'], ['D', 'annulla']]];
     if (S.stringDraft && RODS[S.stringDraft.kind]) return [it.name, [['L', S.hover ? 'finisce qui' : 'guarda dove deve arrivare'], ['D', 'annulla']]];
     if (S.stringDraft) {
       const l = S.stringDraft.anchors, n = l.length, g = growing(), round = passing(l[n - 1]), here = S.hover, more = !g || n > g.base;
-      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n && (!here || (round && !api.newPoint())) ? 'guarda dove deve arrivare' : here?.t === 'gap' && n ? 'passa tra le due pulegge' : here?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n && l.every(passing) ? 'lega qui un capo' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ...(api.canTurn() ? [['T', 'passa all\'altro capo']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
+      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', api.closing() ? 'chiudi la cinghia' : n && (!here || (round && !api.newPoint())) ? 'guarda dove deve arrivare' : here?.t === 'gap' && n ? 'passa tra le due pulegge' : here?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n && l.every(passing) ? 'lega qui un capo' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : api.ringable() ? [['F', 'chiudi la cinghia']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ...(api.canTurn() ? [['T', 'passa all\'altro capo']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
     }
     if (S.rimDraft && it.tool === 'pulley') return [`Puleggia Ø ${S.rimDraft.size * 2}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.rimDraft && S.gear) return [`Ingranaggio ${GEARS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirlo, in giù per rimpicciolirlo'], ['D', 'annulla']]];
@@ -1203,11 +1210,11 @@ export function createWorld(api) {
     if (S.blockDraft) return [it.name, [['L', 'tieni premuto e guarda più in là per allungarlo'], ['D', 'annulla']]];
     if (w.step) return [it.name, [['L', it.tool === 'string' ? 'legalo sulla pallina azzurra' : 'posalo sulla sagoma'], ...(placed < 3 ? [['W A S D', 'cammina'], ['Spazio', 'salta']] : []), ['Z', 'annulla'], ['H', 'chiudi la guida']]];
     if (S.strand?.rod && aim) return [aim.name, [['L', 'sposta questo capo'], ['F', 'impostazioni']]];
-    if (S.strand && aim) { const t = S.strand; return [`${aim.name}, ${t.plus ? 'punto nuovo' : `punto ${t.i + 1}`}`, [['L', t.plus ? 'fallo passare da un\'altra parte' : 'spostalo'], ...(t.plus || t.winch ? [] : [['D', t.end ? 'allungalo' : 'toglilo']]), ...(t.pulley ? [['R', 'dall\'altra parte']] : []), ['F', 'impostazioni']]]; }
+    if (S.strand && aim) { const t = S.strand; return [`${aim.name}, ${t.plus ? 'punto nuovo' : `punto ${t.i + 1}`}`, [['L', t.loop ? 'portala su un\'altra puleggia' : t.plus ? 'fallo passare da un\'altra parte' : 'spostalo'], ...(t.plus || t.winch ? [] : [['D', t.end ? 'allungalo' : t.loop ? 'toglila da qui' : 'toglilo']]), ...(t.pulley ? [['R', t.loop ? 'incrocia la cinghia' : 'dall\'altra parte']] : []), ['F', 'impostazioni']]]; }
     const part = aim?.coll === 'parts', list = [];
     if (it.tool === 'string' && !RODS[it.kind] && api.endHere()) return [it.name, [['L', 'comincia da qui'], ['T', 'allunga quello che finisce qui'], ...(part && !aim.obj.fixed ? [['F', 'impostazioni'], ['D', 'rompi']] : [])]];
     if (aim?.obj.fixed) return [it.name, it.tool === 'select' ? [] : [['L', it.act]]];
-    if (it.tool !== 'select' || aim) list.push(['L', it.gear ? (S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirlo' : S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirlo' : it.act) : it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : (it.rim || it.tool === 'pulley') && S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirla' : it.act]);
+    if (it.tool !== 'select' || aim) list.push(['L', it.gear ? (S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirlo' : S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirlo' : it.act) : it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : (it.rim || it.tool === 'pulley') && S.hover?.t === 'hole' ? (it.tool === 'pulley' && S.hover.part?.wheel ? 'monta al centro: girano insieme' : 'monta, tieni premuto per ingrandirla') : it.tool === 'pulley' && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : it.act]);
     if (handy()) {
       if (part) list.push(['D', 'prendi tutta la macchina'], ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['K', 'metti nel garage']);
       else if (aim) list.push(['F', 'impostazioni']);
@@ -1405,7 +1412,7 @@ export function createWorld(api) {
       b.onclick = () => { if (stow()) drawGarage(); };
       sec.lastChild.appendChild(b);
     } else if (!list.length) sec.lastChild.outerHTML = '' + `<p>${say('Qui tieni le tue macchine: costruiscine una, guardala e premi K. Poi la richiami da qui in ogni prato e in ogni sfida.')}</p>`;
-    const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts, doc: m.doc.strings && m.doc })));
+    const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts, pulleys: m.doc.pulleys, winches: m.doc.winches, ropes: (m.doc.strings || []).filter((s) => !RODS[s.kind]).map((s) => (s.loop ? api.beltRoute(m.doc, s) : stringRoute(m.doc, s.anchors))).filter(Boolean), doc: m.doc.strings && m.doc })));
     for (const m of list) {
       const d = document.createElement('div');
       d.className = 'wcar';
@@ -1464,7 +1471,7 @@ export function createWorld(api) {
     if (ride.on) return; // both hands on the wheel
     if (b === 0) (isDown ? useDown : useUp)();
     else if (b === 1) { if (isDown) pickItem(); }
-    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand?.rod) return; if (S.strand?.end && extend()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: when, yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
+    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickBody()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand?.rod) return; if (S.strand?.end && extend()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: when, yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
   }
   canvas.addEventListener('pointerdown', (e) => {
     if (w.on && w.state === 'edit') { // the numbers of a string: drag one to move it, right click takes it away
@@ -1627,7 +1634,7 @@ export function createWorld(api) {
     setState('plans'); unlock();
     const el = $('wPlanCards');
     el.innerHTML = '';
-    const pic = pictures(view, PLANS.map((p) => { const { doc } = planDoc(p); return { key: 'guida:' + p.id, doc, parts: doc.parts.filter((q) => q.toy !== 'crate' || doc.strings.length), pulleys: doc.pulleys, winches: doc.winches, ropes: doc.strings.filter((s) => !RODS[s.kind]).map((s) => stringRoute(doc, s.anchors)).filter(Boolean) }; }));
+    const pic = pictures(view, PLANS.map((p) => { const { doc } = planDoc(p); return { key: 'guida:' + p.id, doc, parts: doc.parts.filter((q) => q.toy !== 'crate' || doc.strings.length), pulleys: doc.pulleys, winches: doc.winches, ropes: doc.strings.filter((s) => !RODS[s.kind]).map((s) => (s.loop ? api.beltRoute(doc, s) : stringRoute(doc, s.anchors))).filter(Boolean) }; }));
     for (const p of PLANS) {
       const b = document.createElement('button');
       b.dataset.id = p.id;

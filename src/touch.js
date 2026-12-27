@@ -31,7 +31,7 @@ const RULES = [
   [/premi F per cambiarlo/, 'tocca Impostazioni per cambiarlo'], [/ e F per finire|, F per finire/, ', poi Finisci'], [/, R e T lo girano/, ''], [/o T per ribaltarlo/, 'o Ribalta'],
   [/Muovi il mouse: di lato gira, su e giù ribalta/, 'Trascina: di lato gira, su e giù ribalta'],
   [/Premi P/, 'Tocca Prova'], [/premi P/, 'tocca Prova'],
-  [/Un tocco: (ora )?guarda dove deve (arrivare|passare)( e clicca)?/, 'Tocca dove deve $2'], [/guarda in su per ingrandir/, 'trascina in su per ingrandir'], [/, clic su un altro\./, ', poi un altro.'],
+  [/Un tocco: (ora )?guarda un'altra puleggia e clicca/, 'Tocca un\'altra puleggia'], [/Un tocco: (ora )?guarda dove deve (arrivare|passare)( e clicca)?/, 'Tocca dove deve $2'], [/guarda in su per ingrandir/, 'trascina in su per ingrandir'], [/, clic su un altro\./, ', poi un altro.'],
   [/Nella prova \w lo allunga e \w lo accorcia/, 'Nella prova i suoi due bottoni lo allungano e lo accorciano'], [/Con F la fai/, 'Con Impostazioni la fai'],
   [/Torna a costruire con P, guarda (.*?) e premi F/, 'Tocca Costruisci, metti il mirino su $1 e tocca Impostazioni'],
   [/Clicca sulla/, 'Tocca la'], [/Clicca/, 'Tocca'], [/clicca/, 'tocca'], [/Clic per/, 'Tocca per'], [/Clic su/, 'Tocca'], [/tre clic/, 'tre tocchi'], [/Clic/, 'Un tocco'], [/clic/, 'tocco'],
@@ -41,13 +41,13 @@ export const forTouch = (t) => RULES.reduce((s, [a, b]) => s.replace(a, b), t);
 // What a button says, from what the key next to it does.
 const NAMES = {
   'torna a costruire': 'Costruisci', 'sali e guida': 'Sali', 'metti nel garage': 'Garage', 'prendi tutta la macchina': 'Prendi tutta', 'accendi la calamita': 'Calamita', 'spegni la calamita': 'Spegni calamita',
-  'pezzi e garage': 'Pezzi', veloce: 'Turbo', 'chiudi la guida': 'Chiudi guida', 'toglila dal filo': 'Togli', 'ruota di lato': 'Di lato', 'inclina di poco': 'Inclina', 'finisci qui': 'Finisci', 'tienilo dov\'era e allunga': 'Allunga', allungalo: 'Allunga', 'allunga quello che finisce qui': 'Allunga filo', 'togli l\'ultimo punto': 'Togli punto', 'gira attorno alla puleggia': 'Attorno', 'passa tra le due pulegge': 'In mezzo', 'passa all\'altro capo': 'Altro capo', 'puleggia dall\'altra parte': 'Altro lato', 'dall\'altra parte': 'Altro lato',
+  'pezzi e garage': 'Pezzi', veloce: 'Turbo', 'chiudi la guida': 'Chiudi guida', 'toglila dal filo': 'Togli', 'ruota di lato': 'Di lato', 'inclina di poco': 'Inclina', 'finisci qui': 'Finisci', 'tienilo dov\'era e allunga': 'Allunga', allungalo: 'Allunga', 'allunga quello che finisce qui': 'Allunga filo', 'togli l\'ultimo punto': 'Togli punto', 'gira attorno alla puleggia': 'Attorno', 'passa tra le due pulegge': 'In mezzo', 'passa all\'altro capo': 'Altro capo', 'chiudi la cinghia': 'Chiudi cinghia', 'toglila da qui': 'Togli', 'incrocia la cinghia': 'Incrocia', 'puleggia dall\'altra parte': 'Altro lato', 'dall\'altra parte': 'Altro lato',
 };
 const CODES = { Shift: 'turbo', Spazio: 'Space', Invio: 'Enter', Esc: 'Escape', L: 'left', D: 'right', W: 'wheel' };
 const up = (t) => t[0].toUpperCase() + t.slice(1);
 // [[key, what it does]] as buttons. Keys that the fingers already do otherwise are left out.
 export function buttonsOf(list, withTap = false) {
-  return list.filter(([k, t]) => t && !/ /.test(k) && (k !== 'L' || withTap) && k !== 'Spazio' && (k !== 'Shift' || t === 'veloce'))
+  return list.filter(([k, t]) => t && !/ /.test(k) && (k !== 'L' || (withTap && !/^guarda /.test(t))) && k !== 'Spazio' && (k !== 'Shift' || t === 'veloce'))
     .map(([k, t]) => `<button data-code="${CODES[k] || 'Key' + k}">${NAMES[t] || up(t.split(',')[0])}</button>`).join('');
 }
 

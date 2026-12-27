@@ -15,9 +15,9 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { merge, withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
-  STRING_LABEL, RODS, isRod, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, footOf, famQuat, isBeam, isBlock, isServo, holeWorld,
+  STRING_LABEL, stringLabel, RODS, isRod, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, footOf, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R, gapOf, passing,
+  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, beltOf, beltRoute, axleOf, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R, gapOf, passing,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -118,7 +118,9 @@ function toast(msg) {
 function snapshot() { return JSON.stringify(S.doc); }
 function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; }
 function commit() {
+  const belts = S.doc.strings.filter((s) => s.loop).map((s) => [s, new Set(s.anchors.map((a) => a.id))]);
   prune(S.doc);
+  if (belts.some(([s, on]) => !S.doc.strings.includes(s) && S.doc.pulleys.filter((w) => on.has(w.id)).length > 1)) toast('La cinghia è uscita: le sue pulegge non girano più nello stesso verso.');
   S.multi = S.multi.filter((id) => findById(S.doc, id));
   if (S.multi.length < 2) { S.selected = S.multi[0] ?? S.selected; S.multi = []; }
   if (S.selected !== null && !findById(S.doc, S.selected)) S.selected = S.multi[0] ?? null;
@@ -308,7 +310,7 @@ function drawStrings() {
   if (sim) {
     for (const s of S.doc.strings) {
       const p = sim.tendonPath(s.id);
-      if (p) { const mm = p.map((q) => q.map((v) => v * 1000)); mm.wraps = p.wraps; mm.over = p.over.map((g) => sim.pulleyOf(g)); mm.loose = p.loose; paths.set(s.id, mm); }
+      if (p) { const mm = p.map((q) => q.map((v) => v * 1000)); mm.wraps = p.wraps; mm.over = p.over.map((g) => sim.pulleyOf(g)); mm.loose = p.loose; if (p.round) { mm.slip = p.slip * 1000; mm.round = p.round * 1000; } paths.set(s.id, mm); }
       if (S.mode === 'run') { const T = sim.tension(s.id), was = (sim.shown ||= {})[s.id] ?? T; tensions[s.id] = sim.shown[s.id] = was + (T - was) * 0.3; } // steadier than the eye would see it
       const w = s.anchors.find((a) => a.t === 'winch');
       const wo = w && S.doc.winches.find((x) => x.id === w.id);
@@ -546,7 +548,11 @@ function hoverTarget(sx, sy, opts = {}) {
     if (nr.z < 0.5 || !famOk('z')) return null;
     return { t: 'floor', n: 'z', x: clamp(snapP(pt.x), FLOOR.x0, FLOOR.x1), z: clamp(snapP(pt.y), FLOOR.y0, FLOOR.y1), layer: 0, sgn: 1, d: 0 };
   }
-  const part = doc.parts.find((p) => p.id === surf.id);
+  const pinned = opts.hub && doc.pins.find((p) => p.id === surf.id), part = doc.parts.find((p) => p.id === surf.id) || (pinned && pinMembers(doc, pinned).find((m) => m.part?.wheel)?.part);
+  if (part?.wheel && !part.gear && opts.hub) { // on a wheel a pulley goes in the middle, and turns with it
+    const n = 'xyz'[wheelAxis(part)], q = hubOf(part), f = toFam(n, { x: q[0], y: q[1], z: q[2] });
+    return famOk(n) ? { t: 'hole', part, i: -1, n, x: f.x, z: f.z, layer: Math.round(f.layer), sgn: view.facing(n, { x: q[0], y: q[1], z: q[2] }), d: 0, cell: q } : null;
+  }
   if (part && opts.spots && (smooth(part) || isServo(part))) return { t: 'spot', part, p: [pt.x + nr.x * 0.3, pt.y + nr.y * 0.3, pt.z + nr.z * 0.3], nr: [nr.x, nr.y, nr.z], d: 0 }; // a string can be stuck anywhere
   if (!part || smooth(part)) return null; // nothing holds on a ball
   if (isBlock(part)) {
@@ -783,7 +789,7 @@ function updateGhost(sx, sy) {
       }
     }
   } else if (tool === 'pin' || tool === 'pulley' || tool === 'winch') {
-    const h = S.rimDraft?.h || hoverTarget(sx, sy, { shafts: false });
+    const h = S.rimDraft?.h || hoverTarget(sx, sy, { shafts: tool === 'pulley', hub: tool === 'pulley' });
     S.hover = h;
     if (h) {
       ring(h);
@@ -819,7 +825,12 @@ function updateGhost(sx, sy) {
     S.hover = h;
     const a = targetToAnchor(h, kind), p = a && anchorPos(S.doc, a), again = p && sameAnchor(a, last);
     if (p) { ringTarget(h, p); ghostLabels.push({ text: stringClickText(a), pos: [p.x, p.y, p.z + 5], cls: 'ghost' }); }
-    if (drawn.length) {
+    const ring = closes(a) && beltFrom(drawn);
+    if (ring) { // back to the first pulley: the belt as it will be
+      d.way = { list: ring, pts: beltRoute(S.doc, { anchors: ring }).pts };
+      view.showRoute(d.way.pts, stringColor({ strings: [...S.doc.strings, 'new'] }, 'new'));
+      if (S.world) updateNodes();
+    } else if (drawn.length) {
       const run = p && !again ? threading(last, a) : [], list = [...drawn, ...run], loose = !p && !!S.world;
       if (run.length > 1) { ghostLabels[ghostLabels.length - 1].text = `${drawn.length + run.length} · passa in ${run.length} anellini`; for (const g of run) ringEyelet(S.doc.parts.find((q) => q.id === g.part), g.i, g.side, true); }
       const way = wayOf(fitSides(loose ? [...list, loosePoint(sx, sy)] : list), d.kind, d.grow?.touch);
@@ -938,7 +949,8 @@ function loosePoint(sx, sy) {
   return pointAnchor(s.point && s.distance < far * 3 ? s.point : s.ray.at(far, new THREE.Vector3()));
 }
 const ways = new Map();
-function wayOf(list, kind, touch = true) {
+function wayOf(list, kind, touch = true, loop = false) {
+  if (loop) return { list, pts: beltRoute(S.doc, { anchors: list })?.pts || [], on: new Set(list.map((a) => a.id)) };
   const key = view.edition + kind + touch + JSON.stringify(list), known = ways.get(key);
   if (known) return known;
   if (ways.size > 30) ways.clear();
@@ -1181,7 +1193,7 @@ function liftOnWheels(w) {
 // Pressed: from now on the wheel stays there and only its size changes, until you let go.
 function startRim(sx, sy) {
   if (S.tool === 'pulley') { // the same for a pulley, whose sizes are radii
-    const h = hoverTarget(sx, sy, { shafts: false }), r = S.pulleyR, c = h && toWorld(h.n, h.x, h.z, h.layer);
+    const h = hoverTarget(sx, sy, { hub: true }), r = S.pulleyR, c = h && toWorld(h.n, h.x, h.z, h.layer);
     if (!h) return false;
     S.rimDraft = { h, base: r, want: r, size: r, far: clamp(view.camera.position.distanceTo(new THREE.Vector3(c.x, c.y, c.z)), 60, 200) };
     updateGhost(sx, sy);
@@ -1252,6 +1264,7 @@ function clickStringRaw(dbl) {
     return;
   }
   const list = S.stringDraft.anchors;
+  if (closes(a)) { if (!closeBelt()) toast('Una cinghia passa solo tra pulegge girate nello stesso verso: girane una e riprova.'); return; }
   const last = list[list.length - 1];
   const again = a && sameAnchor(a, last);
   if (again && a.t === 'pulley') { if (S.world) flipSide(list, list.length - 1); else list[list.length - 1] = a; return; } // clicked the same pulley: just change side
@@ -1266,6 +1279,35 @@ function clickStringRaw(dbl) {
   const finish = dbl || again || (a && a.t === 'winch' && list.length > 1) || (a && !passing(a) && S.stringDraft.grow?.once) || (isRod(S.stringDraft.kind) && list.length > 1);
   if (finish) finishString();
   updateHint();
+}
+// Round some pulleys and back to the first: a string closed in a ring, a belt.
+const closes = (a) => { const d = S.stringDraft, l = d?.anchors || []; return a?.t === 'pulley' && !d?.grow && l.length > 1 && l.every(passing) && sameAnchor(a, l[0]) && new Set(l.map((x) => x.id)).size > 1 && l.some((x, i) => i && x.t === 'pulley' && x.id !== l[0].id); };
+// The points of the belt through these pulleys, or null if there can be none.
+function beltFrom(list) {
+  const out = list.filter((a) => a.t === 'pulley').map(({ t, id, sx, sz, flip }) => ({ t, id, sx, sz, ...(flip && { flip }) })).filter((a, i, l) => !i || a.id !== l[i - 1].id);
+  while (out.length > 1 && out[0].id === out[out.length - 1].id) out.pop();
+  return list.every(passing) && beltOf(S.doc, { anchors: out }) ? out : null;
+}
+function closeBelt() {
+  const d = S.stringDraft, anchors = d && !d.grow && beltFrom(d.anchors);
+  if (!anchors) return false;
+  S.stringDraft = null;
+  pushUndo();
+  const old = d.replaceId != null && S.doc.strings.find((x) => x.id === d.replaceId), s = old || { id: S.doc.nextId++, kind: d.kind };
+  s.loop = true; s.anchors = anchors;
+  if (s.kind === 'elastic') { s.stiffness ??= 60; s.pretension ??= 3; }
+  if (!old) S.doc.strings.push(s);
+  S.selected = s.id; S.multi = [];
+  commit();
+  setTool('select');
+  toast(beltTalk(s));
+  return true;
+}
+// What a belt does as it is now: if nothing drives it, how to have it driven.
+function beltTalk(s) {
+  const on = s.anchors.map((a) => axleOf(S.doc, S.doc.pulleys.find((w) => w.id === a.id)));
+  if (on.some((o) => o.servo || [...o.wheels, ...o.parts].some((p) => S.doc.parts.some((m) => isServo(m) && shaftMembers(S.doc, m).includes(p))))) return 'Cinghia chiusa: nella prova il motore la fa girare, e con lei le altre pulegge.';
+  return 'Cinghia chiusa: se una puleggia gira, girano tutte. Per darle un motore metti una puleggia sul suo albero.';
 }
 // From one eyelet of a beam to another on the same side, the string goes through all those in between.
 function threading(last, a) {
@@ -1295,7 +1337,7 @@ function undoPoint() {
 // is untied and moves (`once`: the next place it is tied to is its new end).
 function growString(id, i, keep) {
   const s = S.doc.strings.find((x) => x.id === id), last = s ? s.anchors.length - 1 : -1;
-  if (last < 1 || (i !== 0 && i !== last)) return false;
+  if (last < 1 || s.loop || (i !== 0 && i !== last)) return false;
   const list = i ? s.anchors.slice() : [...s.anchors].reverse();
   if (keep && list[last].t === 'winch') return false; // what a winch pulls starts at its drum
   if (!keep) list.pop();
@@ -1310,7 +1352,7 @@ function wrapEnd(sx, sy) { const d = S.nodeDrag; if (!growString(d.sid, d.i, fal
 // The end of a string tied where you are looking with the string tool, if there is one: {id, i}.
 function endHere() {
   const a = targetToAnchor(S.hover);
-  for (const s of a ? S.doc.strings.filter((q) => !isRod(q)) : []) for (const i of [s.anchors.length - 1, 0]) if (a.t !== 'winch' && sameAnchor(s.anchors[i], a)) return { id: s.id, i };
+  for (const s of a ? S.doc.strings.filter((q) => !isRod(q) && !q.loop) : []) for (const i of [s.anchors.length - 1, 0]) if (a.t !== 'winch' && sameAnchor(s.anchors[i], a)) return { id: s.id, i };
   return null;
 }
 // Are you looking at somewhere the string has not just been?
@@ -1327,6 +1369,7 @@ function sameAnchor(a, b) {
 function finishString(leaving = false) {
   const d = S.stringDraft;
   const by = d?.anchors[d.anchors.length - 1];
+  if (!leaving && d?.anchors.length > 1 && d.anchors.every(passing) && closeBelt()) return true;
   if (!leaving && S.world && passing(by)) { toast(`Il filo è ${by.t === 'gap' ? 'tra le due pulegge' : 'attorno alla puleggia'}: ora guarda dove deve arrivare e clicca.`); return; }
   if (!leaving && d?.anchors.length > 1 && passing(d.anchors[0]) && !passing(by)) { turnDraft(); return; } // the end left on the pulley is still to be tied
   S.stringDraft = null;
@@ -1343,7 +1386,7 @@ function finishString(leaving = false) {
   d.anchors = fitSides(d.anchors);
   pushUndo();
   const old = d.replaceId != null ? S.doc.strings.find((x) => x.id === d.replaceId) : null;
-  if (old) { old.anchors = d.anchors; S.selected = old.id; commit(); setTool('select'); return; }
+  if (old) { old.anchors = d.anchors; delete old.loop; S.selected = old.id; commit(); setTool('select'); return; }
   const s = { id: S.doc.nextId++, kind: d.kind, anchors: d.anchors };
   if (d.kind === 'elastic') { s.stiffness = 60; s.pretension = 3; }
   if (d.kind === 'spring') s.stiffness = RODS.spring.stiffness;
@@ -1469,6 +1512,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const giz = S.mode === 'edit' && S.tool === 'select' ? pickGizmo(e.offsetX, e.offsetY) : null;
   if (giz) { startGizmo(giz, e.offsetX, e.offsetY); canvas.setPointerCapture(e.pointerId); return; }
   const hit = S.tool === 'select' ? view.pickObject(e.offsetX, e.offsetY) : null;
+  if (S.mode === 'run' && hit?.kind === 'pulley' && S.sim.bodyId['w' + hit.id] !== undefined) { hit.id = 'w' + hit.id; hit.kind = 'part'; } // it turns by itself
   if (S.mode === 'run' && hit && hit.kind === 'part' && hit.point) {
     const pose = S.sim.bodyPose(hit.id);
     if (!pose) return;
@@ -2342,14 +2386,16 @@ function updateNodes() {
   done();
   if (hand?.plus) nodeLabels.push({ text: '+', pos: hand.at, cls: 'node plus' });
   if (s.draft || hand || isRod(s)) return;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i], b = pts[i + 1];
+  for (let i = 0; i + (s.loop ? 0 : 1) < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
     if (!a || !b) continue;
-    const p = (on[i] && on[i + 1] && pathAt(path, (on[i].s + on[i + 1].s) / 2)) || { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
+    const p = i + 1 === pts.length ? on[i] && on[0] && path && pathAt(path, ringMid(path, on)) || a : (on[i] && on[i + 1] && pathAt(path, (on[i].s + on[i + 1].s) / 2)) || { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
     nodeList.push({ i, plus: true, p });
     nodeLabels.push({ text: '+', pos: [p.x, p.y, p.z], cls: 'node plus' });
   }
 }
+// Halfway between the last point of a belt and the first, the way it goes on round.
+function ringMid(path, on) { let L = 0; for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1], path[k][2] - path[k - 1][2]); return ((on[on.length - 1].s + on[0].s + L) / 2) % L; }
 function pickNode(sx, sy) {
   let best = null;
   for (const n of nodeList) {
@@ -2361,7 +2407,8 @@ function pickNode(sx, sy) {
 function removeNode(i) {
   const s = nodeString();
   if (!s || s.draft) return;
-  const list = s.anchors.filter((_, k) => k !== i), bad = pathProblem(list);
+  const list = s.anchors.filter((_, k) => k !== i), bad = !s.loop && pathProblem(list);
+  if (s.loop && !beltFrom(list)) { pushUndo(); S.doc.strings = S.doc.strings.filter((x) => x !== s); S.nodeSel = S.strand = null; commit(); toast('Cinghia tolta. Z la rimette.'); return; }
   if (bad) { toast(bad); return; }
   pushUndo();
   s.anchors = list;
@@ -2371,6 +2418,7 @@ function removeNode(i) {
 // What happens to string s if the point being moved (d.i, or a new one after it) goes to target h:
 // {list, text, way}. list is null if nothing can come of it.
 function nodeTo(s, d, h, sx, sy) {
+  if (s.loop) return beltTo(s, d, h);
   const n = s.anchors.length, at = d.plus ? d.i + 1 : d.i, end = !d.plus && (at === 0 || at === n - 1), name = (k) => k + 1;
   const as = (list, more) => ({ list, way: wayOf(list, s.kind, s.touch), at, ...more });
   const without = d.plus ? s.anchors : s.anchors.filter((_, k) => k !== at);
@@ -2399,6 +2447,18 @@ function nodeTo(s, d, h, sx, sy) {
   if (way.on) { const near = [at - 1, at + 1].filter((k) => fit[k]?.t === 'pulley' && !way.on.has(fit[k].id)); if (near.length) { fit = fitSides(fit, near); way = wayOf(fit, s.kind, s.touch); } }
   const off = fit[at].t === 'pulley' && way.on && !way.on.has(fit[at].id), odd = !off && throughSolid(way);
   return { list: fit, way, at, text: `${name(at)} · ${anchorLabel(a)}${off ? ': da questa parte non la tocca' : odd ? ', attraverso un pezzo' : ''}`, off: off || odd };
+}
+// The same for a belt: it can only be led onto other pulleys, or off one of them.
+function beltTo(s, d, h) {
+  const n = s.anchors.length, at = d.plus ? d.i + 1 : d.i, a = targetToAnchor(h, s.kind), as = (list, more) => ({ list, way: wayOf(list, s.kind, true, true), at, ...more });
+  const less = d.plus ? null : beltFrom(s.anchors.filter((_, k) => k !== at)), stay = (text) => as(s.anchors, { text, idle: true });
+  if (a?.t !== 'pulley') return less ? as(less, { text: 'Non passa più di qui', gone: true }) : stay('Resta com\'era');
+  if (!d.plus && a.id === s.anchors[at].id) { const l = s.anchors.map((x, k) => (k === at && d.flip ? { ...x, flip: !x.flip } : x)); return d.flip ? as(l, { text: 'Dall\'altra parte' }) : stay('Resta com\'era'); }
+  const list = d.plus ? [...s.anchors.slice(0, at), a, ...s.anchors.slice(at)] : s.anchors.map((x, k) => (k === at ? a : x)), m = list.length;
+  if (list[(at + 1) % m].id === a.id || list[(at + m - 1) % m].id === a.id) return less ? as(less, { text: 'Non passa più di qui', gone: true }) : stay('Passa già di qui');
+  if (d.flip) list[at] = { ...a, flip: true };
+  if (!beltOf(S.doc, { anchors: list })) return { list: null, way: wayOf(s.anchors, s.kind, true, true), at, text: 'Questa puleggia è girata in un altro verso' };
+  return as(list, { text: `${at + 1} · ${anchorLabel(a)}` });
 }
 function updateNodeDrag(sx, sy) {
   const d = S.nodeDrag, s = S.doc.strings.find((x) => x.id === d.sid);
@@ -2438,7 +2498,7 @@ function endNodeDrag() {
 }
 // Moving pieces about can leave a pulley on the wrong side of its string. `leaning` says which strings
 // lean on which pulleys now; `refit` puts back round them those that no longer do.
-const leaning = () => new Map(S.doc.strings.filter((s) => s.anchors.some((a) => a.t === 'pulley')).map((s) => [s.id, wayOf(s.anchors, s.kind, s.touch).on]));
+const leaning = () => new Map(S.doc.strings.filter((s) => !s.loop && s.anchors.some((a) => a.t === 'pulley')).map((s) => [s.id, wayOf(s.anchors, s.kind, s.touch).on]));
 function refit(was) {
   let any = false;
   for (const s of S.doc.strings) {
@@ -2457,13 +2517,14 @@ function aimStrand(id, point) {
     const on = alongPath(path, s.anchors.map((a) => anchorPos(S.doc, a))), me = onPath(path, point), end = path.length;
     let i = 0, best = Infinity;
     on.forEach((o, k) => { if (o && Math.abs(o.s - me.s) < best) { best = Math.abs(o.s - me.s); i = k; } });
-    const k = on.findIndex((o, j) => o && on[j + 1] && me.s >= o.s && me.s <= on[j + 1].s), long = k < 0 ? 0 : on[k + 1].s - on[k].s;
+    let k = on.findIndex((o, j) => o && on[j + 1] && me.s >= o.s && me.s <= on[j + 1].s), long = k < 0 ? 0 : on[k + 1].s - on[k].s;
+    if (s.loop && k < 0) { k = on.length - 1; long = 40; } // between the last and the first
     const plus = k >= 0 && end > 1 && !isRod(s) && best > Math.min(8, long * 0.35), a = s.anchors[i];
-    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], end: !plus && (i === 0 || i === s.anchors.length - 1), winch: !plus && a.t === 'winch', rod: isRod(s), pulley: !plus && a.t === 'pulley', off: !plus && a.t === 'pulley' && wayOf(s.anchors, s.kind, s.touch).on?.has(a.id) === false };
+    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], loop: !!s.loop, end: !plus && !s.loop && (i === 0 || i === s.anchors.length - 1), winch: !plus && a.t === 'winch', rod: isRod(s), pulley: !plus && a.t === 'pulley', off: !plus && !s.loop && a.t === 'pulley' && wayOf(s.anchors, s.kind, s.touch).on?.has(a.id) === false };
   }
   if (was || S.strand) updateNodes();
 }
-function takeNode() { const t = S.strand; if (!t) return false; S.nodeDrag = { sid: t.id, i: t.i, plus: t.plus, end: t.end, rod: t.rod, hand: true, moved: false, cand: null, text: 'Guarda dove deve passare e clicca' }; S.strand = null; S.nodeDrag.show = { anchors: S.doc.strings.find((x) => x.id === t.id).anchors, path: view.stringLines.get(t.id).userData.pts, draft: true, hot: t.plus ? null : t.i }; updateNodes(); return true; }
+function takeNode() { const t = S.strand; if (!t) return false; S.nodeDrag = { sid: t.id, i: t.i, plus: t.plus, end: t.end, rod: t.rod, hand: true, moved: false, cand: null, text: t.loop ? 'Guarda un\'altra puleggia e clicca' : 'Guarda dove deve passare e clicca' }; S.strand = null; S.nodeDrag.show = { anchors: S.doc.strings.find((x) => x.id === t.id).anchors, path: view.stringLines.get(t.id).userData.pts, draft: true, hot: t.plus ? null : t.i }; updateNodes(); return true; }
 // The other way round a pulley: the point in your hand, the one you look at, or the last one drawn.
 function flipSide(list, i) { const a = list[i]; list[i] = { ...a, sx: -a.sx, sz: -a.sz, keep: true }; }
 function flipNode() {
@@ -2471,7 +2532,9 @@ function flipNode() {
   if (S.stringDraft) { const l = S.stringDraft.anchors, i = l.findLastIndex((a) => a.t === 'pulley'); if (i < 0) return false; if (S.stringDraft.way) l[i] = S.stringDraft.way.list[i]; flipSide(l, i); return true; }
   const s = S.strand?.pulley && S.doc.strings.find((x) => x.id === S.strand.id);
   if (!s) return false;
-  pushUndo(); s.anchors = s.anchors.slice(); flipSide(s.anchors, S.strand.i); commit();
+  pushUndo(); s.anchors = s.anchors.slice();
+  if (s.loop) { const a = s.anchors[S.strand.i]; s.anchors[S.strand.i] = { ...a, flip: !a.flip }; } else flipSide(s.anchors, S.strand.i);
+  commit();
   return true;
 }
 // What a click of the string tool will do, said next to the cursor.
@@ -2480,6 +2543,7 @@ function stringClickText(a) {
   if (isRod(S.stringDraft?.kind || S.stringKind)) return !list.length ? 'Un capo qui' : sameAnchor(a, list[0]) ? 'Ora guarda dove arriva' : 'L\'altro capo qui';
   if (!list.length) return a.t === 'winch' ? 'Parte dal verricello: filo motorizzato' : a.t === 'gap' ? '1 · comincia tra le due pulegge' : a.t === 'pulley' ? '1 · comincia dalla puleggia' : '1 · lega qui l\'inizio';
   if (!passing(a) && list.every(passing)) return 'Lega qui un capo';
+  if (closes(a)) return beltFrom(list) ? 'Chiudi la cinghia' : 'Una di queste pulegge è girata in un altro verso';
   const n = list.length + 1, last = list[list.length - 1];
   if (S.stringDraft.grow?.once && !passing(a)) return 'Legalo qui';
   if (a.t === 'gap') return sameAnchor(a, last) ? 'Ora guarda dove prosegue' : `${n} · passa tra le due pulegge`;
@@ -2799,7 +2863,8 @@ function renderPanel() {
 
 function stringName(s) {
   if (s.name) return s.name;
-  const same = S.doc.strings.filter((x) => x.kind === s.kind);
+  if (s.loop) return `Cinghia ${S.doc.strings.filter((x) => x.loop).indexOf(s) + 1}`;
+  const same = S.doc.strings.filter((x) => x.kind === s.kind && !x.loop);
   return `${STRING_LABEL[s.kind]} ${same.indexOf(s) + 1}`;
 }
 
@@ -2813,7 +2878,7 @@ function renderLegend() {
     li.dataset.sid = s.id;
     li.className = S.selected === s.id ? 'sel' : '';
     const onW = s.anchors[0]?.t === 'winch' || s.anchors[s.anchors.length - 1]?.t === 'winch';
-    const what = s.kind !== 'string' ? STRING_LABEL[s.kind].toLowerCase() : onW ? (s.wind === -1 ? 'si svolge dal verricello' : 'si avvolge sul verricello') : s.stiffness ? 'cavo' : 'filo fisso';
+    const what = s.loop ? 'chiusa ad anello' : s.kind !== 'string' ? STRING_LABEL[s.kind].toLowerCase() : onW ? (s.wind === -1 ? 'si svolge dal verricello' : 'si avvolge sul verricello') : s.stiffness ? 'cavo' : 'filo fisso';
     li.innerHTML = `<span class="sw${s.kind === 'elastic' ? ' el' : ''}" style="background:${stringColor(S.doc, s)}"></span><span class="ln"></span><span class="lt" data-t></span>`;
     li.querySelector('.ln').innerHTML = `${escapeHtml(stringName(s))} <small>${what}</small>`;
     li.onmouseenter = () => { view.hoverString = s.id; drawStrings(); };
@@ -3246,6 +3311,9 @@ function renderInspector() {
     fb.onclick = () => { pushUndo(); flipWheel(o); commit(); };
     const mnt = mountOf(S.doc, o);
     add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sul terreno.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
+    { const x = axleOf(S.doc, o), t = x.servo || x.wheels[0];
+      if (t) add(`<p class="empty">${x.servo ? 'È sull\'albero del motore: gira con lui.' : 'È in mezzo a una ruota: se una cinghia la tira, gira anche la ruota.'}</p>`);
+      else if (!S.doc.strings.some((s) => s.loop && s.anchors.some((a) => a.id === o.id))) add('<p class="empty">Per farne una cinghia: con il Filo clicca questa puleggia, poi un\'altra, poi di nuovo questa.</p>'); }
     delBtn();
   } else if (f.coll === 'winches') {
     $('inspTitle').textContent = 'Verricello';
@@ -3269,7 +3337,7 @@ function renderInspector() {
     add(`<p class="empty">${mnt.kind === 'part' ? `Montato su: ${partLabel(mnt.part).toLowerCase()}.` : mnt.kind === 'board' ? 'Montato sul terreno.' : 'Non tocca nessun foro: resta fermo nello spazio. Spostalo con le frecce su un foro.'}</p>`);
     delBtn();
   } else if (f.coll === 'strings') {
-    $('inspTitle').textContent = STRING_LABEL[o.kind];
+    $('inspTitle').textContent = stringLabel(o);
     const nm = add(`<div class="prop"><label for="strName">Nome</label><input id="strName" value="${escapeHtml(o.name || '')}" placeholder="es. Flessore" style="width:150px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--raised)" ${editable ? '' : 'disabled'}></div>`);
     nm.querySelector('input').onchange = (e) => { pushUndo(); o.name = e.target.value.slice(0, 40); commit(); };
     if (isRod(o)) {
@@ -3284,6 +3352,20 @@ function renderInspector() {
         add('<p class="empty">Nella prova si allunga fino a una volta e mezza e si accorcia di un terzo. Per alzare qualcosa mettilo tra due pezzi uniti da un perno liscio.</p>');
       }
       add(`<p class="empty">${S.world ? 'Con la mano sposti' : 'Trascina i numeri per spostare'} i due capi.</p>`);
+      delBtn();
+      return;
+    }
+    if (o.loop) {
+      const crossed = o.anchors.some((a) => a.flip);
+      if (o.anchors.length === 2) {
+        segProp([[0, 'Dritta'], [1, 'Incrociata']], crossed ? 1 : 0, (v) => { o.anchors = o.anchors.map(({ flip, ...a }, i) => (+v && !i ? { ...a, flip: true } : a)); });
+        add(`<p class="empty">${crossed ? 'Incrociata: le due pulegge girano al contrario una dell\'altra.' : 'Dritta: le due pulegge girano nello stesso verso.'}</p>`);
+      }
+      const on = beltOf(S.doc, o), names = on ? on.wheels.map((w) => { const x = axleOf(S.doc, w), t = x.servo || x.wheels[0] || x.parts[0]; return `<li><span class="pn">Ø ${w.r * 2}</span><span class="pl">${t ? `sull'asse di: ${escapeHtml((t.name || partLabel(t)).toLowerCase())}` : 'gira libera'}</span></li>`; }) : [];
+      add('<h3 class="sub">Pulegge</h3>'); add(`<ol class="path">${names.join('')}</ol>`);
+      add('<p class="empty">Quando una gira, girano tutte: la più piccola fa più giri, la più grande ha più forza. Metti una puleggia sull\'albero di un motore o in mezzo a una ruota e girerà con lei.</p>');
+      const w = S.mode === 'run' ? S.sim : S.preview;
+      if (w) info('Lunghezza', `${fmt(w.tendonLength(o.id) * 1000, 1)} mm`).dataset.len = o.id;
       delBtn();
       return;
     }
@@ -3428,7 +3510,7 @@ async function openProjects() {
     if (!here()) return;
     const some = pics.splice(0, 4);
     let got = new Map();
-    try { got = pictures(view, some.map(([key, d]) => ({ key, doc: d, parts: d.parts, pulleys: d.pulleys, winches: d.winches, ropes: d.strings.filter((s) => !isRod(s)).map((s) => s.anchors.map((q) => anchorPos(d, q)).filter(Boolean)) }))); } catch (e) { console.warn(e); } // a name is enough
+    try { got = pictures(view, some.map(([key, d]) => ({ key, doc: d, parts: d.parts, pulleys: d.pulleys, winches: d.winches, ropes: d.strings.filter((s) => !isRod(s)).map((s) => (s.loop && beltRoute(d, s)?.pts) || s.anchors.map((q) => anchorPos(d, q)).filter(Boolean).map((q) => [q.x, q.y, q.z])) }))); } catch (e) { console.warn(e); } // a name is enough
     for (const [key, , img] of some) if (got.has(key)) { img.src = got.get(key); img.className = ''; }
   }
 }
@@ -3522,7 +3604,7 @@ const carry = createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePin,
 const world = createWorld({
   carry, moveSet, clearGhost, store: () => store, hold: (doc) => { cancelDrafts(); return carry.hold(migrate(doc)); },
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
-  finishString, undoPoint, canTurn, turnDraft, growString, wrapEnd, endHere, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
+  finishString, undoPoint, canTurn, turnDraft, closing: () => closes(targetToAnchor(S.hover, S.stringDraft?.kind)) && !!beltFrom(S.stringDraft.anchors), ringable: () => S.stringDraft?.anchors.length > 1 && !S.stringDraft.grow && !!beltFrom(S.stringDraft.anchors), beltTalk, beltRoute: (d, s) => beltRoute(d, s)?.pts, growString, wrapEnd, endHere, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: openChallenge, restart,
   left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); schedulePreview(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });

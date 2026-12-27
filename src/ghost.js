@@ -1,7 +1,7 @@
 // Racing against yourself: the machine of your best run drives again beside you, see-through.
 // A run is the way one piece of the chassis moved; the rest of the machine follows it rigidly.
 import { THREE } from './scene.js';
-import { isSpin, partPose, shaftMembers } from './model.js';
+import { isSpin, partPose, drives } from './model.js';
 
 const LS = 'robotbuilder.ghosts', STEP = 0.05, LONGEST = 60;
 const read = () => { try { return JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { return {}; } };
@@ -15,7 +15,7 @@ export function createGhost({ S, view, moveSet }) {
     root,
     // The machine that races: the first one with wheels on motors.
     begin(c) {
-      const m = c.moving && S.doc.parts.find((p) => isSpin(p) && shaftMembers(S.doc, p).length);
+      const m = c.moving && S.doc.parts.find((p) => isSpin(p) && drives(S.doc, p));
       const at = m && partPose(m);
       run = m ? { id: m.id, home: [...at.pos, ...at.quat], frames: [], marks: [], parts: moveSet(m.id, true).filter((o) => S.doc.parts.includes(o)) } : null;
       racer = m ? m.id : null;

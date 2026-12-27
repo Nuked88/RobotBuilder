@@ -1,7 +1,8 @@
 // MuJoCo (WebAssembly) wrapper: compile the document, step it, read results back.
 import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
-import { qMul, qRot, RODS } from './model.js';
+import { qMul, qRot, RODS, beltOf, partPose, NVEC, fam } from './model.js';
+import { beltPath } from './belt.js';
 import { Strands } from './strands.js';
 import { struck, around, passages } from './rope.js';
 
@@ -292,7 +293,7 @@ export class Sim {
   step(seconds, drag) {
     const dt = this.model.opt.timestep;
     const n = Math.min(400, Math.max(1, Math.round(seconds / dt)));
-    const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([sid, t]) => t >= 0 && this.doc.strings.some((s) => String(s.id) === sid && s.anchors.some((a) => a.t === 'pulley')));
+    const L = this.data.ten_length, tids = Object.entries(this.tendonId).filter(([sid, t]) => t >= 0 && this.doc.strings.some((s) => String(s.id) === sid && !s.loop && s.anchors.some((a) => a.t === 'pulley')));
     const ctrl = this.data.ctrl, qvel = this.data.qvel, dofs = Object.values(this.servoDof), reel = new Set(Object.values(this.actId));
     for (let i = 0; i < n; i++) {
       const pull = this.magnets.some((m) => m.on);
@@ -339,8 +340,29 @@ export class Sim {
   // Polyline of a string's current path (m), wrapping arcs included.
   // Which pulley a geom is.
   pulleyOf(g) { return (this.pulleys ||= new Map(this.doc.pulleys.map((w) => [mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`), w.id]))).get(g); }
+  // A belt as it runs right now (m), and in `slip` how far it has gone by where it comes onto its first pulley.
+  beltNow(sid) {
+    const b = ((this.belts ||= {})[sid] ??= (() => { const s = this.doc.strings.find((q) => String(q.id) === String(sid)), o = beltOf(this.doc, s); return o && { ...o, g: this.meta.strings[sid].belt.map((n) => mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, n)) }; })());
+    if (!b) return null;
+    const D = this.data, C = b.g.map((g) => Array.from(D.geom_xpos.subarray(3 * g, 3 * g + 3))), ax = (k, c) => [D.geom_xmat[9 * b.g[k] + c], D.geom_xmat[9 * b.g[k] + 3 + c], D.geom_xmat[9 * b.g[k] + 6 + c]];
+    const n = ax(0, 2), way = beltPath(C, n, b.R.map((r) => r / 1000), b.S);
+    if (!way) return null;
+    const m = ax(0, 0), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; // a mark on the pulley, against where the belt arrives
+    way.slip = (b.S[0] * b.R[0] * (Math.atan2(dot(m, way.e2), dot(m, way.e1)) - way.come)) / 1000; way.round = (2 * Math.PI * b.R[0]) / 1000;
+    return way;
+  }
+  // How far a pulley that turns for real is turned about its axis, against what it is mounted on (rad), or null.
+  pulleyTurn(id) {
+    const info = this.meta.pulleys[id];
+    if (!info?.body) return null;
+    const e = ((this.spools ||= {})[id] ??= { b: this.bodyId[`w${id}`], on: info.node === 'G' ? 0 : this.bodyId[info.node] }), Q = this.data.xquat, q = (b) => [Q[4 * b], Q[4 * b + 1], Q[4 * b + 2], Q[4 * b + 3]], inv = ([w, x, y, z]) => [w, -x, -y, -z];
+    if (!e.home) { const p = this.doc.parts.find((x) => x.id === info.node); e.home = p ? partPose(p).quat : [1, 0, 0, 0]; e.n = NVEC[fam(this.doc.pulleys.find((w) => String(w.id) === String(id)))]; }
+    const r = qMul(qMul(e.home, inv(q(e.on))), q(e.b)); // undo what the mount has done
+    return 2 * Math.atan2(r[1] * e.n[0] + r[2] * e.n[1] + r[3] * e.n[2], r[0]);
+  }
   tendonPath(sid) {
     const t = this.tendonId[sid];
+    if (this.meta.strings[sid]?.belt) { const w = this.beltNow(sid); return w && Object.assign(w.pts, { wraps: [], over: [], slip: w.slip, round: w.round }); }
     if (t === undefined || t < 0) return null;
     const r = this.strands.lies(sid);
     if (!r) return capped(overRims(tendonLine(this.data, t), this.data, this.strands.rims(sid), this.model), this.data, this.headId[sid]);
@@ -380,6 +402,7 @@ export class Sim {
 
   tendonLength(sid) {
     const t = this.tendonId[sid];
+    if (this.meta.strings[sid]?.belt) return this.beltNow(sid)?.length || 0;
     return t >= 0 ? this.data.ten_length[t] : 0;
   }
 

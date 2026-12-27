@@ -1,21 +1,25 @@
 // Driving: what each wheel motor has to do so that the machine goes where you want. Nobody should
 // have to know which motor turns which way: it is worked out from how they are mounted.
-import { isSpin, shaftMembers, pinMembers, meshes, fam, NVEC, partPose, qMul, qInv, qRot, vcross, vdot, vscale, vsub } from './model.js';
+import { isSpin, shaftMembers, drives, shaftUnder, axleOf, mountOf, beltOf, pinMembers, meshes, fam, NVEC, partPose, qMul, qInv, qRot, vcross, vdot, vscale, vsub } from './model.js';
 
 const UP = [0, 0, 1];
 const flat = (v) => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l, 0]; };
 // How a piece has turned since the test began.
 const turned = (part, pose) => qMul(pose.quat, qInv(partPose(part).quat));
 
-// Which way round the wheels of a motor go: 1 with it, -1 against it, as each pair of gears between them
-// turns the motion about. 0 if there are gears but no wheel at the end of them.
+// Which way round the wheels of a motor go: 1 with it, -1 against it, as each pair of gears between them, or
+// a crossed belt, turns the motion about. 0 if there are gears or belts but no wheel at the end of them.
 function through(doc, m) {
   const start = shaftMembers(doc, m), pairs = meshes(doc), axles = doc.pins.filter((p) => p.type !== 'weld').map((p) => pinMembers(doc, p).map((q) => q.part).filter((p) => p?.wheel)), seen = new Map(start.map((p) => [p, 1])), queue = [...start];
-  if (!start.some((p) => p.gear)) return 1;
+  const belts = doc.strings.filter((s) => s.loop).map((s) => beltOf(doc, s)).filter(Boolean), pulleys = [...new Set(belts.flatMap((b) => b.wheels))], on = new Map(pulleys.map((w) => [w, axleOf(doc, w).wheels[0]]));
+  const first = pulleys.filter((w) => shaftUnder(doc, w) === m || start.includes(mountOf(doc, w).part));
+  if (!start.some((p) => p.gear) && (!first.length || start.some((p) => p.wheel))) return 1;
+  for (const w of first) { seen.set(w, 1); queue.push(w); }
   while (queue.length) {
     const p = queue.shift(), s = seen.get(p);
     if (p.wheel && !p.gear) return s;
-    const next = [...axles.filter((l) => l.includes(p)).flat().map((q) => [q, s]), ...pairs.filter((l) => l.includes(p)).map(([a, b]) => [a === p ? b : a, -s])];
+    const run = belts.flatMap((b) => { const i = b.wheels.indexOf(p); return i < 0 ? [] : b.wheels.map((w, k) => [w, s * b.S[i] * b.S[k]]); }), axle = on.get(p);
+    const next = [...run, ...(axle ? [[axle, s]] : []), ...pulleys.filter((w) => on.get(w) === p).map((w) => [w, s]), ...axles.filter((l) => l.includes(p)).flat().map((q) => [q, s]), ...pairs.filter((l) => l.includes(p)).map(([a, b]) => [a === p ? b : a, -s])];
     for (const [q, v] of next) if (!seen.has(q)) { seen.set(q, v); queue.push(q); }
   }
   return 0;
@@ -26,7 +30,7 @@ function through(doc, m) {
 export function steering(doc, pose, look, ids = null) {
   const list = [];
   for (const m of doc.parts) {
-    if (!isSpin(m) || (ids && !ids.has(m.id)) || !shaftMembers(doc, m).length) continue;
+    if (!isSpin(m) || (ids && !ids.has(m.id)) || !drives(doc, m)) continue;
     const q = pose(m.id), axis = qRot(turned(m, q), vscale(NVEC[fam(m)], -(m.dir || 1)));
     const s = through(doc, m);
     if (Math.abs(axis[2]) > 0.7 || !s) continue; // lying on its side, or with no wheel to turn: it does not roll

@@ -33,7 +33,7 @@ export function createGarage(getStore) {
     },
     // Returns {m, isNew}: the same machine is not kept twice.
     add(doc, name = '') {
-      const key = JSON.stringify([doc.parts, doc.pins, doc.glue, doc.strings]), old = items().find((m) => JSON.stringify([m.doc.parts, m.doc.pins, m.doc.glue, m.doc.strings]) === key);
+      const key = JSON.stringify([doc.parts, doc.pins, doc.glue, doc.strings, doc.pulleys, doc.winches]), old = items().find((m) => JSON.stringify([m.doc.parts, m.doc.pins, m.doc.glue, m.doc.strings, m.doc.pulleys, m.doc.winches]) === key);
       if (old) return { m: old, isNew: false };
       if (items().length >= MAX) return { m: null, isNew: false };
       let n = items().length + 1;

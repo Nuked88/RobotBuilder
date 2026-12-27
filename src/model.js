@@ -12,6 +12,8 @@
 // Blocks are plain boxes of lattice cells with a hole through every cell along all three axes:
 // they are what joins one family to another.
 
+import { beltSenses, beltPath } from './belt.js';
+
 export const P = 8;            // hole pitch (mm)
 export const LAYER = 8;        // layer pitch (mm)
 export const BEAM_W = 7.2;     // beam width and thickness (mm)
@@ -25,6 +27,7 @@ export const GUIDE_OFF = BEAM_W / 2 + GUIDE_R - 0.2; // eyelet centre from the b
 export const PIN_TYPES = ['hinge', 'weld', 'servo'];
 export const PIN_LABEL = { hinge: 'Perno liscio', weld: 'Perno a croce', servo: 'Perno motore' };
 export const STRING_LABEL = { string: 'Filo', elastic: 'Elastico', spring: 'Molla', piston: 'Pistone' };
+export const stringLabel = (s) => (s.loop ? 'Cinghia' : STRING_LABEL[s.kind]);
 // Two kinds of string are not strings at all: they run straight between two points, and push as well as pull.
 // A piston goes from `min` to `max` times the length it was built with.
 export const RODS = { spring: { color: '#d8342c', stiffness: 150 }, piston: { color: '#f2b51c', force: 12, min: 0.65, max: 1.6, speed: 300 } };
@@ -285,6 +288,8 @@ export function shaftMembers(doc, servo) {
   }
   return out;
 }
+// Does a motor move anything at all? A pulley on its shaft counts.
+export const drives = (doc, servo) => shaftMembers(doc, servo).length > 0 || doc.pulleys.some((w) => shaftUnder(doc, w) === servo);
 // What a servo sits on: whatever has a hole right under its case, on the shaft axis.
 export function servoMount(doc, servo) {
   const sp = servoSpec(servo) || SERVO_MODELS.SG90;
@@ -431,7 +436,27 @@ export function pinAt(doc, n, x, z, L) {
 
 // The thing a pulley/winch is mounted on (whatever has a hole right behind it).
 export function mountOf(doc, item) {
-  return holeAt(doc, fam(item), item.x, item.z, item.layer - (item.dir || 1)) || { kind: 'world' };
+  const h = holeAt(doc, fam(item), item.x, item.z, item.layer - (item.dir || 1));
+  if (h) return h;
+  const s = shaftUnder(doc, item);
+  return s ? { kind: 'part', part: s, shaft: true } : { kind: 'world' };
+}
+// The motor whose shaft goes through this place, with nothing in between.
+export const shaftUnder = (doc, item) => doc.parts.find((s) => isServo(s) && fam(s) === fam(item) && Math.abs(s.x - item.x) < EPS && Math.abs(s.z - item.z) < EPS && (item.layer === s.layer || item.layer === s.layer + (s.dir || 1)));
+// What a pulley could turn with, best first: {servo} if it sits on a shaft, else the pieces on the same axle,
+// wheels before the rest. What it does turn with when a belt pulls it, or nothing, is decided in mjcf.js.
+export function axleOf(doc, w) {
+  const m = mountOf(doc, w);
+  if (m.shaft) return { servo: m.part, wheels: [], parts: [] };
+  const n = fam(w), L = w.layer - (w.dir || 1), out = [];
+  for (const pin of doc.pins) {
+    if (pin.type === 'weld' || fam(pin) !== n || Math.abs(pin.x - w.x) > EPS || Math.abs(pin.z - w.z) > EPS || L < pin.lo || L > pin.hi) continue;
+    const mem = pinMembers(doc, pin);
+    if (mem.length > 1) for (const q of mem) if (q.part && !out.includes(q.part)) out.push(q.part);
+  }
+  if (m.part) for (const s of doc.parts) if (isServo(s) && fam(s) === n && Math.abs(s.x - w.x) < EPS && Math.abs(s.z - w.z) < EPS && shaftMembers(doc, s).includes(m.part) && !out.includes(m.part)) out.push(m.part);
+  out.sort((a, b) => (b === m.part) - (a === m.part));
+  return { servo: null, wheels: out.filter((p) => p.wheel), parts: out.filter((p) => !p.wheel) };
 }
 // Designs made when there was a pegboard wall behind everything: whatever hung from it now hangs
 // from a real panel of blocks standing on the ground, in the same place, with the same holes.
@@ -509,6 +534,22 @@ export function gapOf(doc, { id, id2 }) {
   if (!p || !q || p === q || fam(p) !== fam(q) || Math.abs(p.layer - q.layer) > 0.5) return null;
   const x = q.x - p.x, z = q.z - p.z, D = Math.hypot(x, z), lo = p.r, hi = D - q.r;
   return hi - lo < 1.8 ? null : { p, q, n: fam(p), u: [x / D, z / D], D, lo, hi, mid: (lo + hi) / 2 };
+}
+// A string closed in a ring round its pulleys (`loop`): the pulleys, in order, with everything belt.js wants
+// to know. Null if there are not two of them turning the same way.
+export function beltOf(doc, s) {
+  const wheels = s.anchors.map((a) => a.t === 'pulley' && doc.pulleys.find((e) => e.id === a.id));
+  if (wheels.length < 2 || wheels.some((w) => !w || fam(w) !== fam(wheels[0])) || new Set(wheels).size < 2) return null;
+  const C = wheels.map((w) => arr(wheelWorld(w))), R = wheels.map((w) => w.r), n = NVEC[fam(wheels[0])], S = beltSenses(C, n, R, s.anchors.map((a) => a.flip));
+  return S && { wheels, C, R, n, S };
+}
+// Its way in the design (mm), as `pts`, and where the middle of each bend is.
+export function beltRoute(doc, s) { const b = beltOf(doc, s); return b && beltPath(b.C, b.n, b.R, b.S); }
+// Each point of a belt is the middle of its bend: that is where it is shown, and where you take it.
+function fitBelt(doc, s) {
+  const way = beltRoute(doc, s);
+  if (way) s.anchors = s.anchors.map((a, i) => { const w = doc.pulleys.find((e) => e.id === a.id), q = toFam(fam(w), { x: way.pts[way.mid[i]][0], y: way.pts[way.mid[i]][1], z: way.pts[way.mid[i]][2] }), L = Math.hypot(q.x - w.x, q.z - w.z) || 1; return { ...a, sx: +((q.x - w.x) / L).toFixed(6), sz: +((q.z - w.z) / L).toFixed(6) }; });
+  return !!way;
 }
 // Points a string only goes by, where it cannot begin or end.
 export const passing = (a) => a?.t === 'pulley' || a?.t === 'gap';
@@ -630,6 +671,11 @@ export function prune(doc) {
       if (a.t === 'pt') return byId.has(a.part);
       return a.t === 'board' || a.t === 'world' || (a.t === 'pulley' && pulIds.has(a.id)) || (a.t === 'gap' && !!gapOf(doc, a)) || (a.t === 'winch' && winIds.has(a.id));
     });
+    if (s.loop) { // a belt has no ends: as long as two pulleys are left it holds
+      s.anchors = s.anchors.filter((a, i, l) => a.t === 'pulley' && !(l.length > 1 && l[(i + 1) % l.length].id === a.id));
+      if (!fitBelt(doc, s)) s.anchors = [];
+      continue;
+    }
     // a string cannot start or end on a pulley
     while (passing(s.anchors[0])) s.anchors.shift();
     while (passing(s.anchors[s.anchors.length - 1])) s.anchors.pop();
