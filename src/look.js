@@ -5,6 +5,7 @@ import * as THREE from 'three';
 
 export const SUN = new THREE.Vector3(-0.62, -0.42, 0.62).normalize(); // towards the sun
 const EXPOSURE = 0.72;
+export const HANDY = matchMedia('(hover: none) and (pointer: coarse)').matches; // a phone or a tablet: less memory to spend
 // From light to screen: bright things roll off gently instead of clipping, and lose a little colour.
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
 	color *= toneMappingExposure;
@@ -212,6 +213,12 @@ export class Finish {
     this.ao1 = small(2, THREE.NearestFilter); this.ao2 = small(2, THREE.NearestFilter);
     this.glow = [4, 8, 16, 32, 64].map((k) => small(k));
     if (this.level > 1) this.beam = small(4);
+    // a graphics card that cannot draw this way gets the plain picture instead of a black one
+    const gl = this.r.getContext();
+    this.r.setRenderTarget(this.color);
+    const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE || gl.isContextLost();
+    this.r.setRenderTarget(null);
+    if (!whole) { this.plain = true; this.level = 0; this.dispose(); return; }
     this.ao.defines.TAPS = this.level > 1 ? 14 : 8; this.ao.needsUpdate = true;
   }
   dispose() {
@@ -265,11 +272,11 @@ export class Finish {
 }
 
 // The shadow of hills and trees never moves: it is drawn once, very finely, and only looked up after.
-export function stillShadow(renderer, list, centre, half, size = 4096) {
+export function stillShadow(renderer, list, centre, half, size = HANDY ? 2048 : 4096) {
   const depth = new THREE.DepthTexture(size, size, THREE.UnsignedShortType);
   depth.compareFunction = THREE.LessEqualCompare;
   depth.minFilter = depth.magFilter = THREE.LinearFilter;
-  const t = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth, generateMipmaps: false });
+  const t = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth, generateMipmaps: false, format: THREE.RedFormat }); // only the depth counts
   const cam = new THREE.OrthographicCamera(-half, half, half, -half, 1, half * 4);
   cam.up.set(0, 0, 1); cam.position.copy(SUN).multiplyScalar(half * 2).add(centre); cam.lookAt(centre); cam.updateMatrixWorld();
   const sc = new THREE.Scene(), back = [];

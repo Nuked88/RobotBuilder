@@ -51,7 +51,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .projname { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 4px 8px; min-width: 0; width: 220px; font-weight: 600; }
 .projname:hover { border-color: var(--line); }
 .projname:focus { border-color: var(--focus); outline: none; background: var(--raised); }
-.savestate { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.savestate { color: var(--muted); font-size: 12px; white-space: nowrap; flex: 0 0 126px; overflow: hidden; text-overflow: ellipsis; } /* one width whatever it says: the buttons beside it stay put */
 .spacer { flex: 1; }
 .group { display: flex; gap: 6px; align-items: center; }
 button { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 12px; cursor: pointer; line-height: 1.1; }
@@ -373,12 +373,13 @@ section[hidden] + .whenempty { display: block; }
 @media (max-width: 720px) { #wItems { columns: 1; } .ws { width: 9vw; height: 9vw; } .wkeys { display: none; } .wquest { width: 240px; } }
 @media (max-height: 620px) { .ws { width: 50px; height: 50px; } .whud { bottom: 8px; gap: 5px; } .wmenu { gap: 6px; } .wtitle h1 { font-size: 34px; } .wbtns .big { min-height: 58px; } }
 
-@media (max-width: 1240px) { #btnWorld { font-size: 0; } #btnWorld::after { content: 'Mondo'; font-size: 13px; } }
+@media (max-width: 1340px) { #btnWorld { font-size: 0; } #btnWorld::after { content: 'Mondo'; font-size: 13px; } }
 
 .prop .keys { display: flex; gap: 6px; } .prop .keys button { min-width: 44px; font: 600 14px var(--font-num); }
 
 /* settings of one piece, beside the scene so you see what changes */
 .wedit { --surface: #2b313a; --raised: #3d4653; --ink: #f1f3f6; --muted: #b7c0cc; --line: #525c6a; --focus: #7ea6e6; --danger: #ff9a8d; color-scheme: dark; animation: fade .14s ease-out; position: absolute; right: 0; top: 0; bottom: 0; width: min(350px, 100%); pointer-events: auto; overflow-y: auto; background: var(--surface); color: var(--ink); font-size: 14px; user-select: text; box-shadow: 0 0 24px rgb(0 0 0 / .35); }
+@media (max-width: 560px) and (max-aspect-ratio: 1/1) { .wedit { top: auto; left: 6px; right: 6px; width: auto; height: 56%; border-radius: 10px 10px 0 0; box-shadow: 0 -6px 24px rgb(0 0 0 / .35); } }
 .wedhead { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 10px 16px; background: #1f242b; color: #c6cdd7; } .wedhead b { color: #ffd24a; font-size: 16px; } .wedhead button { min-height: 36px; } .wedhead span { grid-column: 1 / -1; font-size: 13px; }
 .wedit section { padding: 14px 16px 24px; display: grid; gap: 10px; }
 .wedit h2 { margin: 0; font-size: 19px; }

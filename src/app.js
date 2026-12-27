@@ -154,9 +154,9 @@ function refreshUndoButtons() {
 // S.dirty: there are changes not yet handed to the saver. From there on they are its business:
 // it holds on to every project until it is written, even after another one was opened.
 let saveT = 0, saveTold = false;
-const savedText = () => (store?.remote ? 'Salvato sul server' : 'Salvato in questo browser');
+const savedText = () => (store?.remote ? 'Salvato sul server' : 'Salvato qui');
 const saver = createSaver((state, times, e) => {
-  $('saveState').textContent = state === 'busy' ? 'Salvo…' : state === 'failed' ? 'Salvataggio non riuscito: riprovo' : S.dirty ? 'Modifiche non salvate' : savedText();
+  $('saveState').textContent = state === 'busy' ? 'Salvo…' : state === 'failed' ? 'Non salvato, riprovo' : S.dirty ? 'Modifiche non salvate' : savedText();
   if (state === 'failed' && times === 2) { saveTold = true; toast(e?.code === 'full' ? 'Questo browser non ha più spazio: elimina qualche progetto, o esporta questo in un file.' : 'La rete non risponde. Il tuo lavoro è al sicuro in questo browser, lo mando al server appena torna.'); }
   if (state === 'saved' && saveTold) { saveTold = false; toast('Di nuovo tutto salvato.'); }
 });
@@ -172,8 +172,9 @@ function saveNow() {
   if (!S.projectId) S.projectId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   S.dirty = false;
   setLastProjectId(S.projectId);
-  // a copy of its own: the design goes on changing while it travels
-  saver.put(store.keep(S.projectId, S.projectName, JSON.parse(JSON.stringify({ ...S.doc, controls: S.controls }))));
+  // a copy of its own: the design goes on changing while it travels. A piece still in your hand is where you took it.
+  const doc = S.carry && S.undo.length ? S.undo[S.undo.length - 1] : JSON.stringify(S.doc);
+  saver.put(store.keep(S.projectId, S.projectName, { ...JSON.parse(doc), controls: JSON.parse(JSON.stringify(S.controls)) }));
 }
 
 function loadProject(p) {
@@ -242,6 +243,9 @@ function openChallenge(c, back) {
   const doc = S.doc, still = () => S.doc === doc && S.mode === 'edit' && !S.undo.length;
   store?.load(id).then((p) => {
     if (!p || p.doc.settings?.challenge !== c.id || !still()) return;
+    // what the challenge needs must still be there
+    const has = (l, q) => l.filter((o) => o.role === q.role && !!o.fixed === !!q.fixed && o.toy === q.toy).length;
+    if (doc.parts.some((q) => (q.role || q.fixed) && has(p.doc.parts, q) < has(doc.parts, q))) return;
     loadProject(p);
     back(S.doc.parts.some((q) => !q.fixed));
   }, () => { if (S.doc === doc && S.projectId === id) S.projectId = null; }); // what is there cannot be seen: leave it alone
@@ -264,6 +268,7 @@ function runPreview() {
   if (S.mode === 'run') return;
   S.preview?.dispose();
   S.preview = null;
+  if (S.world && !S.doc.strings.length) return; // only strings are drawn from the physics, the rest is for the project view
   let warnings = [];
   try {
     if (S.doc.parts.length || S.doc.strings.length) {
@@ -2399,7 +2404,7 @@ function renderLib() {
 // What hangs from what, starting from the fixed base. Redrawn whenever the model or the selection changes.
 function renderTree() {
   const el = $('tree');
-  if (!el) return;
+  if (!el || S.world) return; // not on show there
   const t = sceneTree(S.doc), sel = new Set(selIds());
   $('treeSec').hidden = !S.doc.parts.length && !S.doc.strings.length;
   el.innerHTML = '';
@@ -2644,7 +2649,10 @@ $('panel').addEventListener('wheel', (e) => {
 }, { passive: false });
 
 // ------------------------------------------------------------------ side panel
-function renderPanel() { renderLib(); renderControls(); renderSeq(); renderLegend(); renderInspector(); renderTree(); renderWarnings(); renderModel(); }
+function renderPanel() {
+  renderControls(); renderSeq(); renderLegend(); renderInspector();
+  if (!S.world) { renderLib(); renderTree(); renderWarnings(); renderModel(); } // not on show in the world
+}
 
 function stringName(s) {
   if (s.name) return s.name;
@@ -3070,7 +3078,7 @@ function renderInspector() {
     numProp('Raggio', o.r, 3, 24, 1, (v) => (o.r = v), 'mm');
     add('<p class="empty">Il braccio di leva del filo attorno al perno è circa uguale al raggio: più grande, più coppia con la stessa forza.</p>');
     add('<h3 class="sub">Orientamento</h3>');
-    add('<p class="empty">Dove punta l\'asse (tasto <b>R</b> li scorre, <b>Shift+R</b> capovolge):</p>');
+    add(`<p class="empty">Dove punta l'asse${S.world ? '' : ' (tasto <b>R</b> li scorre, <b>Shift+R</b> capovolge)'}:</p>`);
     segProp(['y', 'z', 'x'].map((n) => [n, AXIS_LABEL[n]]), fam(o), (n) => replane(o, n));
     const fb = add(`<button ${editable ? '' : 'disabled'}>Capovolgi: monta dal lato opposto</button>`);
     fb.onclick = () => { pushUndo(); flipWheel(o); commit(); };
@@ -3091,7 +3099,7 @@ function renderInspector() {
       add(`<p class="empty">${sp.name}: ${fmt(sp.kgcm, 1)} kg·cm su un tamburo di ${o.r} mm di raggio. Tamburo più piccolo, più forza ma meno corsa.</p>`);
     } else numProp('Forza max', o.fmax ?? 10, 0.5, 200, 0.5, (v) => (o.fmax = v), 'N');
     add('<h3 class="sub">Orientamento</h3>');
-    add('<p class="empty">Dove punta l\'asse (tasto <b>R</b> li scorre, <b>Shift+R</b> capovolge):</p>');
+    add(`<p class="empty">Dove punta l'asse${S.world ? '' : ' (tasto <b>R</b> li scorre, <b>Shift+R</b> capovolge)'}:</p>`);
     segProp(['y', 'z', 'x'].map((n) => [n, AXIS_LABEL[n]]), fam(o), (n) => replane(o, n));
     const fb = add(`<button ${editable ? '' : 'disabled'}>Capovolgi: monta dal lato opposto</button>`);
     fb.onclick = () => { pushUndo(); flipWheel(o); commit(); };
@@ -3338,7 +3346,7 @@ const world = createWorld({
   S, view, $, toast, hoverTarget, ensurePin, setTool, setHover, select, updateGhost, onClick, blockCellAt, placeToy, pieceAt, startRim, pullRim, placeRim, rimCandidate, dragBlock, placeBlock, updateNodes,
   finishString, undoPoint, newPoint, leaning, refit, aimStrand, takeNode, updateNodeDrag, endNode, endNodeDrag, flipNode, pickNode, removeNode, anchorPos: (a) => anchorPos(S.doc, a), removeObject, servoCandidate, pushUndo, commit, undo, redo, startSim, stopSim, stopSeq, motors: motorList, PREFABS,
   newProject: (doc, name) => newProject(doc, name), openProjects, cancelDrafts, toggleSchema, example: (i) => newProject(EXAMPLES[i][0](), EXAMPLES[i][1]), challenge: openChallenge, restart,
-  left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); if (!S.doc.parts.length) $('welcome').hidden = false; },
+  left: () => { setTool(S.doc.parts.length ? 'select' : 'block'); resetView(false); renderPanel(); schedulePreview(); if (!S.doc.parts.length) $('welcome').hidden = false; },
 });
 $('btnWorld').onclick = () => { $('welcome').hidden = true; if (S.tour) tourEnd(); world.enter(); };
 $('wWorld').onclick = $('btnWorld').onclick;
@@ -3427,7 +3435,7 @@ async function boot() {
     cannotStart('Il motore fisico non si è caricato. Controlla la rete e ricarica la pagina. (' + (e.message || e) + ')');
     return;
   }
-  $('loading').remove();
+  $('loadingText').textContent = 'Apro il tuo progetto…';
   store = await openStore();
   saver.use(store);
   if (S.dirty) markDirty(); // built while everything was still loading
@@ -3437,13 +3445,15 @@ async function boot() {
     const list = await store.list();
     for (const it of list.behind || []) saver.put(it); // changes the server never got
     const pick = list.find((p) => p.id === lastId) || list[0];
-    if (pick) { const full = await store.load(pick.id); if (full) { loadProject(full); loaded = true; } }
+    if (pick && !S.dirty) { const full = await store.load(pick.id); if (full) { loadProject(full); loaded = true; } }
   } catch { /* first run or offline */ }
   if (!loaded) { schedulePreview(); renderPanel(); }
   let mode = 'world';
   try { mode = localStorage.getItem('robotbuilder.mode') || 'world'; } catch { /* ignore */ }
   if (mode === 'world') world.enter(true); else if (!loaded) $('welcome').hidden = false;
   updateHint();
+  // the first picture takes a moment: the curtain goes up when it is there
+  requestAnimationFrame(() => requestAnimationFrame(() => $('loading').remove()));
 }
 boot();
 window.__rb = { S, view, world };

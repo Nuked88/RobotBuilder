@@ -140,9 +140,9 @@ export async function openStore() {
   const claude = window.claude;
   if (!claude?.use) return local;
   try {
-    const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+    const [db, user] = await withTimeout(Promise.all([claude.use('db'), claude.use('user')]), 8000);
     if (!db || !user) return local;
-    const uid = await user.id();
+    const uid = await withTimeout(user.id(), 8000);
     if (!uid) return local;
     return new RemoteStore(db, uid);
   } catch {

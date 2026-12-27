@@ -293,6 +293,8 @@ export class Sim {
       // half-millisecond step, far faster than anything can move: remember it, the app warns
       tids.forEach(([sid, t], j) => { if (Math.abs(L[t] - before[j]) > 0.002 && !this.strands.moved(sid)) this.snaps.add(sid); });
     }
+    // numbers gone mad: MuJoCo puts everything back to the start, with the motors at zero
+    if (this.data.time < this.time) throw new Error('unstable simulation');
     this.time = this.data.time;
   }
 

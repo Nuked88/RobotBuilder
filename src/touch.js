@@ -122,6 +122,8 @@ export function createTouch({ canvas, root, stick, on, active }) {
     const code = b.dataset.code || b.dataset.k;
     held.set(e.pointerId, code); on.press(code);
   });
+  // what opens under the finger must not get the click that would follow
+  root.addEventListener('touchstart', (e) => { if (held.size && e.cancelable) e.preventDefault(); }, { passive: false });
   for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, (e) => { const code = held.get(e.pointerId); if (code === undefined) return; held.delete(e.pointerId); on.release(code); });
   return state;
 }

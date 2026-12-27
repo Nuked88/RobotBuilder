@@ -41,7 +41,7 @@ export function createDust({ S, view }) {
       }
     },
     tick(dt, eye, now) {
-      if (S.sim && S.mode === 'run' && !S.paused) follow(dt * (S.speed || 1)); else last.clear();
+      if (S.sim && S.mode === 'run' && !S.paused && S.world?.state === 'play') follow(dt * (S.speed || 1)); else last.clear();
       for (const [list, mesh, hot] of [[bits, crumbs, false], [sparks, glow, true]]) {
         for (let i = list.length - 1; i >= 0; i--) {
           const b = list[i];

@@ -1218,8 +1218,8 @@ export function createWorld(api) {
     $('wMenu').hidden = s !== 'menu'; $('wInv').hidden = s !== 'inv'; $('wEdit').hidden = s !== 'edit'; $('wChal').hidden = s !== 'chal'; $('wPlans').hidden = s !== 'plans'; $('wHelp').hidden = s !== 'help';
     spin = null; cues.clear();
     { // the settings take one side of the screen: what you were looking at moves to the middle of the rest
-      const { w: W, h: H } = view.size, side = s === 'edit' ? $('wEdit').getBoundingClientRect().width : 0;
-      if (side && side < W * 0.6) view.persp.setViewOffset(W, H, side / 2, 0, W, H); else view.persp.clearViewOffset();
+      const { w: W, h: H } = view.size, b = s === 'edit' && $('wEdit').getBoundingClientRect(), low = b && b.width > W * 0.9; // on a phone held upright they come from below
+      if (low) view.persp.setViewOffset(W, H, 0, b.height / 2, W, H); else if (b) view.persp.setViewOffset(W, H, b.width / 2, 0, W, H); else view.persp.clearViewOffset();
     }
     if (s !== 'play') { frame.visible = false; if (S.carry || S.nodeDrag) stepBack(); if (S.strand) api.aimStrand(null); if (S.drag) letGo(); w.keys.clear(); breaking = 0; S.blockDraft = S.rimDraft = null; when = performance.now(); useUp(); }
     if (s === 'menu') drawMenu();
@@ -1465,7 +1465,7 @@ export function createWorld(api) {
     }
     if (['chal', 'plans', 'help'].includes(w.state) && c === 'Escape') { setState('menu'); return; }
     if (w.state !== 'play') return;
-    if (c === 'Escape') { setState('menu'); return; } // only seen when the mouse is not locked
+    if (c === 'Escape') { setState('menu'); unlock(); return; } // most browsers keep it for themselves while the mouse is locked
     if (e.ctrlKey || e.metaKey) { if (c === 'KeyZ' || c === 'KeyY') { e.preventDefault(); undo(c === 'KeyY' || e.shiftKey); } return; }
     if (['Space', 'Tab', 'Quote', 'Slash', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(c)) e.preventDefault();
     if (running() && byKey(c)) { const m = byKey(c); if (m.kind === 'magnet') { if (!e.repeat && !S.paused) flip(m); } else w.keys.add(c); return; }

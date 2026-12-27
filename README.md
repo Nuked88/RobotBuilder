@@ -75,9 +75,19 @@ Dal menu (Esc): una macchinina da guidare, una gru a filo, una gru con la calami
 
 Nel menu ci sono nove sfide: buttare giù una torre, fare gol, fare strike, alzare una cassa, posarla su un tavolo, tirarla fuori da un deposito, parcheggiare in cima a una rampa, lanciare una palla lontano, guidare sotto tre porte. La scena è già pronta, si costruisce la macchina e contano solo i motori. Vincere vale una stella, farlo in fretta o lontano due o tre; il record resta salvato nel browser. **H** mostra, con le stesse sagome, una macchina che ci riesce (la tua viene messa da parte e Z la riporta). Nelle sfide alla guida il tuo giro migliore torna come un fantasma azzurro, e a ogni porta leggi quanto sei avanti o indietro.
 
-Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. Servono mouse e tastiera. L'elenco completo dei tasti è nel menu, in **Tutti i tasti**.
+Riaprendo una sfida ritrovi la macchina che avevi lasciato lì. **Ricomincia da capo** la rimette com'era all'inizio, e Z annulla.
 
-**Grafica.** Il sole scalda la scena e fa ombre morbide, le colline sfumano nel cielo, i pezzi hanno spigoli smussati e materiali diversi (plastica, metallo, gomma, legno). Dietro le colline c'è un lago. In **Altro**, nel menu, la voce **Grafica** ha quattro scelte: Automatica, Alta, Media e Leggera. Automatica parte da Alta e, se il computer fatica, scende da sola finché il gioco non è fluido. Gli oggetti fermi non pesano sulla fisica finché qualcosa non li tocca.
+### Comandi
+
+Se il browser non permette di catturare il mouse, si trascina per guardarsi attorno e il clic breve costruisce. L'elenco completo dei tasti è nel menu, in **Tutti i tasti**.
+
+**Dal telefono** si gioca con le dita. La levetta cammina e guida, trascinare sulla scena guarda attorno, un tocco posa il pezzo dove tocchi, tenere premuto e trascinare allunga blocchi e travi, ingrandisce le ruote e con la mano porta i pezzi. Gira, ribalta, rompi, impostazioni, prova e gli altri tasti sono bottoni sullo schermo. I comandi cambiano da soli: basta toccare, o muovere il mouse.
+
+### Salvataggi
+
+Ogni modifica resta subito nel browser e va al server appena possibile: se la rete manca, il gioco riprova da solo. In **I miei progetti** ogni progetto ha la sua foto, si rinomina con un clic sul nome e, se lo elimini per sbaglio, lo rimetti.
+
+**Grafica.** Il sole scalda la scena e fa ombre morbide, le colline sfumano nel cielo, i pezzi hanno spigoli smussati e materiali diversi (plastica, metallo, gomma, legno). Dietro le colline c'è un lago. In **Altro**, nel menu, la voce **Grafica** ha quattro scelte: Automatica, Alta, Media e Leggera. Automatica parte da Alta (da Media sul telefono) e, se il dispositivo fatica, scende da sola finché il gioco non è fluido. Gli oggetti fermi non pesano sulla fisica finché qualcosa non li tocca.
 
 ## Come si usa la vista progetto
 
@@ -157,4 +167,4 @@ npm run build      # build statica in dist/
 npm run artifact   # build per la pagina claude.ai (artifact/)
 ```
 
-Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/rope.js` e `src/strands.js` (il corpo dei fili: dove si piegano e cosa spingono), `src/cord.js` (la corda che si vede), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti).
+Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/rope.js` e `src/strands.js` (il corpo dei fili: dove si piegano e cosa spingono), `src/cord.js` (la corda che si vede), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti: `keep` nel browser, `push` sul server, `createSaver` riprova), `src/touch.js` (comandi a tocco), `src/pictures.js` (foto dei progetti).

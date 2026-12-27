@@ -11,7 +11,7 @@ import {
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-import { SUN, Finish, mirror, uni } from './look.js';
+import { SUN, Finish, mirror, uni, HANDY } from './look.js';
 import { softBox, soft, box, rod, once, moved, Solid, canvas, texture, relief } from './shapes.js';
 import { Cord, CORD_R, ease, coil, reelOn, lengthOf, setThin } from './cord.js';
 
@@ -91,7 +91,7 @@ export class View {
   setQuality(q) {
     const a = (this.pace ||= { auto: true, level: 0, wait: 40, n: 0, sum: 0, before: 0 });
     a.auto = q === 'auto'; a.before = a.n = a.sum = 0;
-    this.setLevel({ media: 1, bassa: 2 }[q] ?? 0);
+    this.setLevel({ alta: 0, media: 1, bassa: 2 }[q] ?? (HANDY ? 1 : 0));
   }
   // If the picture cannot keep up, draw a simpler one: a smooth game beats a pretty one. When that
   // does not help the slowness comes from somewhere else, and the better picture comes back.
@@ -113,7 +113,7 @@ export class View {
   setLevel(level) {
     const [passes, sharp, size] = LEVELS[level], map = this.sun.shadow;
     Object.assign(this.pace, { level, wait: 20 });
-    this.finish.level = passes; this.sharp = sharp;
+    this.finish.level = this.finish.plain ? 0 : passes; this.sharp = sharp;
     this.shadeLand();
     const type = passes || !this.fp ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
     if (this.renderer.shadowMap.type !== type) { this.renderer.shadowMap.type = type; this.scene.traverse((m) => { for (const q of [m.material].flat()) if (q) q.needsUpdate = true; }); }
@@ -371,7 +371,7 @@ export class View {
     const r = (n * P) / 2 - 0.05, w = 7.2, inner = r * 0.66, treads = Math.round(r * 1.5);
     const shape = new THREE.Shape().absarc(0, 0, r - 0.7, 0, Math.PI * 2);
     shape.holes.push(new THREE.Path().absarc(0, 0, inner, 0, Math.PI * 2, true));
-    const tyre = [new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false, curveSegments: 40 }).translate(0, 0, -w / 2).rotateX(Math.PI / 2).toNonIndexed()];
+    const tyre = [new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false, curveSegments: 40 }).translate(0, 0, -w / 2).rotateX(Math.PI / 2)];
     for (let i = 0; i < treads; i++) for (const s of [-1, 1]) tyre.push(new THREE.BoxGeometry(1.5, w * 0.46, 1.4).rotateX(s * 0.35).translate(r - 0.72, s * w * 0.25, 0).rotateY(((i + (s > 0 ? 0.5 : 0)) / treads) * Math.PI * 2).toNonIndexed());
     const disc = new THREE.Shape().absarc(0, 0, inner, 0, Math.PI * 2), k = n > 3 ? 5 : 3, at = inner * 0.6, hr = inner * (n > 3 ? 0.24 : 0.2);
     for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2; disc.holes.push(new THREE.Path().absarc(Math.cos(a) * at, Math.sin(a) * at, hr, 0, Math.PI * 2, true)); }
