@@ -6,8 +6,8 @@ import { THREE } from './scene.js';
 import { buildScenery, treeBoxes } from './scenery.js';
 import { groundAt, WORLD_EDGE } from './terrain.js';
 import {
-  P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds, fam, NVEC,
-  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece,
+  P, FLOOR, BLOCK_COLORS, SERVO_MODELS, PULLEY_SIZES, PIN_LABEL, STRING_LABEL, RODS, BEAM_COLORS, isBeam, isBlock, isServo, solidBox, holeWorld, docBounds, fam, NVEC,
+  findById, partLabel, pinMembers, mountOf, shaftMembers, servoSpec, TOYS, WHEELS, GEARS, gearAt, motorName, wheelAt, toyPart, magnetPart, rampPart, rampSteps, onePiece,
 } from './model.js';
 import { carveCell, extract, sceneTree } from './ops.js';
 import { pictures } from './pictures.js';
@@ -24,6 +24,7 @@ import { mirror } from './look.js';
 import { soft, rod, once } from './shapes.js';
 import { createTouch, forTouch, buttonsOf } from './touch.js';
 import { createDust, GRASS } from './dust.js';
+import { Rod } from './rods.js';
 
 const LS = 'robotbuilder.world.v1';
 const BODY = { r: 4.6, h: 27, eye: 24 }; // the player, in mm: about three holes tall
@@ -36,7 +37,8 @@ const block = (color) => ({ key: 'block:' + color, tool: 'block', color, name: `
 const pin = (type, tip, act) => ({ key: 'pin:' + type, tool: 'pin', pinType: type, name: PIN_LABEL[type], tip, act });
 const servo = (m) => ({ key: 'servo:' + m, tool: 'servo', model: m, name: motorName({ model: m }), tip: SERVO_MODELS[m].spin ? 'Gira senza fermarsi: mettici una ruota sull\'albero' : 'Va a un angolo e ci resta. Clic a terra o su un pezzo lo monta, R e T lo girano', act: 'monta' });
 const rim = (n) => ({ key: 'rim:' + n, tool: 'block', rim: n, name: 'Ruota ' + WHEELS[n], tip: 'Sull\'albero di un motore gira con lui, su un foro gira libera. Tieni premuto e tira per farla più grande', act: 'posa, tieni premuto per ingrandirla' });
-const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro la monta', act: 'monta su un foro' });
+const gear = (n) => ({ key: 'gear:' + n, tool: 'block', rim: n, gear: true, name: 'Ingranaggio ' + GEARS[n], tip: 'Vicino a un altro prende da solo la misura che ingrana. Uno piccolo che ne muove uno grande dà più forza, al contrario più velocità', act: 'posa, tieni premuto per ingrandirlo' });
+const pulley = ([r, t]) => ({ key: 'pulley:' + r, tool: 'pulley', r, name: 'Puleggia ' + t, tip: 'Clic su un foro la monta. Tieni premuto e guarda in su per ingrandirla', act: 'monta su un foro' });
 const toy = (k) => ({ key: 'toy:' + k, tool: 'block', toy: k, name: TOYS[k].name, tip: 'Resta libera: nella prova la puoi spingere, alzare o buttare giù', act: 'posa' });
 const magnet = { key: 'magnet', tool: 'block', toy: 'magnet', name: 'Calamita', tip: 'Nella prova V la accende e la spegne: attira casse, palle e birilli e li tiene', act: 'attacca' };
 const ramp = { key: 'ramp', tool: 'block', toy: 'ramp', name: 'Rampa', tip: 'Sale nella direzione in cui guardi. Con F cambi lunghezza e altezza', act: 'posa, sale davanti a te' };
@@ -46,10 +48,13 @@ const CATALOG = [
     { key: 'beam', tool: 'beam', name: 'Trave', tip: 'Clic dove inizia, clic dove finisce. Resta fissata', act: 'comincia da qui' },
     pin('hinge', 'Clic su un foro: da lì il pezzo può girare', 'rendi girevole questo foro'), pin('weld', 'Clic su un foro: i pezzi restano bloccati', 'blocca questo foro'), pin('servo', 'Clic su un foro: un motore generico', 'metti un motore in questo foro')]],
   ['Ruote', Object.keys(WHEELS).map(Number).map(rim)],
+  ['Ingranaggi', Object.keys(GEARS).map(Number).map(gear)],
   ['Motori', [...Object.keys(SERVO_MODELS).map(servo), { key: 'winch', tool: 'winch', name: 'Verricello', tip: 'Clic su un foro, poi facci partire un filo', act: 'monta su un foro' }, magnet]],
-  ['Fili e pulegge', [
+  ['Fili, molle e pulegge', [
     { key: 'string', tool: 'string', kind: 'string', name: 'Filo', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' },
-    { key: 'elastic', tool: 'string', kind: 'elastic', name: 'Elastico', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' }, ...PULLEY_SIZES.map(pulley)]],
+    { key: 'elastic', tool: 'string', kind: 'elastic', name: 'Elastico', tip: 'Clic sui punti in ordine, F per finire', act: 'comincia da qui' },
+    { key: 'spring', tool: 'string', kind: 'spring', name: 'Molla', tip: 'Clic su un punto, clic su un altro. Spinge se la schiacci, tira se la allunghi', act: 'comincia da qui' },
+    { key: 'piston', tool: 'string', kind: 'piston', name: 'Pistone', tip: 'Clic su un punto, clic su un altro. Nella prova un tasto lo allunga e uno lo accorcia', act: 'comincia da qui' }, ...PULLEY_SIZES.map(pulley)]],
   ['Parco giochi', [...Object.keys(TOYS).map(toy), ramp]],
 ];
 // the hand is always there, in the last place of the bar
@@ -80,9 +85,10 @@ export function createWorld(api) {
   let finger = null;
   const cx = () => (finger ? finger.x : view.size.w / 2), cy = () => (finger ? finger.y : view.size.h / 2);
   const say = (t) => (w.touch ? forTouch(t) : t);
-  const item = () => ITEMS.get(w.step) || ITEMS.get(bar[w.slot]); // while a guide is open: what the next piece needs
+  const growing = () => S.stringDraft?.grow; // a string that goes on from one of its ends: until it is done you hold the cord
+  const item = () => ITEMS.get(w.step) || (growing() && ITEMS.get(S.stringDraft.kind)) || ITEMS.get(bar[w.slot]); // while a guide is open: what the next piece needs
   const running = () => S.mode === 'run';
-  const handy = () => !w.step && w.slot === HAND; // the bare hand: it takes, and never breaks anything
+  const handy = () => !w.step && w.slot === HAND && !growing(); // the bare hand: it takes, and never breaks anything
   const place = () => (w.slot === HAND ? w.last : w.slot); // where a new item goes in the bar: not over the hand
 
   // ---------------------------------------------------------------- sounds, made on the spot
@@ -185,7 +191,8 @@ export function createWorld(api) {
     if (it.toy) {
       const p = it.toy === 'magnet' ? magnetPart([0, 0, 0]) : it.toy === 'ramp' ? rampPart([0, 0, 0], [8, 6, 4], [1, 0, 0]) : toyPart(it.toy, [0, 0, 0]), q = view.partMesh(p).g;
       q.position.set(...p.s.map((v) => (-(v - 1) * P) / 2)); g.add(q); size = Math.max(...p.s) * P * (it.toy === 'ramp' ? 1.35 : 1.25);
-    } else if (it.rim) { g.add(view.rimMeshes(it.rim, 1, wheelAt('y', 0, 0, 0, it.rim).color).g); size = it.rim * P * 1.2; }
+    } else if (it.gear) { g.add(view.gearMeshes(it.rim, 1, gearAt('y', 0, 0, 0, it.rim).color).g); size = it.rim * P * 1.2; }
+    else if (it.rim) { g.add(view.rimMeshes(it.rim, 1, wheelAt('y', 0, 0, 0, it.rim).color).g); size = it.rim * P * 1.2; }
     else if (it.tool === 'block') {
       g.add(new THREE.Mesh(view.blockGeometry([1, 1, 1]), view.blockMaterial(it.color))); size = 9.5;
     } else if (it.tool === 'beam') {
@@ -195,6 +202,7 @@ export function createWorld(api) {
       g.add(sm.body, sm.horn); size = servoSpec(it).body[0] * 1.3; sm.body.parent.children.forEach((c) => { c.position.y -= servoSpec(it).body[2] / 2; });
     } else if (it.tool === 'pulley' || it.tool === 'winch') { const r = it.r || 8; g.add(view.wheelMesh({ id: -1, r }, it.tool)); size = r * 2.7; }
     else if (it.tool === 'pin') { g.add(view.pinMesh({ id: -1, type: it.pinType }, 15).g); size = it.pinType === 'servo' ? 22 : 15; }
+    else if (RODS[it.kind]) { const r = new Rod(g, it.kind); r.lay([-13, 0, 0], [13, 0, 0], it.kind === 'piston' ? 20 : 26); size = 26; }
     else if (it.tool === 'string') {
       const pts = [], el = it.kind === 'elastic';
       for (let i = 0; i <= 120; i++) { const t = i / 120, a = t * Math.PI * (el ? 16 : 10); pts.push(el ? new THREE.Vector3(Math.cos(a) * 2.4, Math.sin(a) * 2.4, (t - 0.5) * 17) : new THREE.Vector3(Math.cos(a) * 6.2, (t - 0.5) * 8, Math.sin(a) * 6.2)); }
@@ -394,11 +402,15 @@ export function createWorld(api) {
       }
     }
     if (!hit) return null;
-    const f = findById(S.doc, hit.id);
+    let f = findById(S.doc, hit.id);
     if (!f) return null;
+    if (f.coll === 'pins' && !running() && item().tool !== 'pin') { // the pin in the middle of a wheel or of a gear means that wheel
+      const m = pinMembers(S.doc, f.obj).find((q) => q.part?.wheel);
+      if (m) { hit = { ...hit, id: m.part.id, kind: 'part' }; f = { obj: m.part, coll: 'parts' }; }
+    }
     const o = f.obj;
     let name = o.name;
-    if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : o.kind === 'elastic' ? 'Elastico' : 'Filo';
+    if (!name) name = f.coll === 'parts' ? partLabel(o) : f.coll === 'pins' ? PIN_LABEL[o.type] : f.coll === 'pulleys' ? `Puleggia Ø ${o.r * 2}` : f.coll === 'winches' ? 'Verricello' : STRING_LABEL[o.kind];
     const a = { ...hit, coll: f.coll, obj: o, name };
     if (f.coll === 'parts' && isBlock(o) && !onePiece(o) && !o.fixed && hit.point && !running()) {
       const s = view.pickSurface(x, y);
@@ -417,7 +429,7 @@ export function createWorld(api) {
   function findLoose() {
     loose = new Set();
     if (guide.open) return; // half a machine in the air is how it is meant to be
-    const walk = (n, to) => { to.push(n.id); n.children.forEach((q) => walk(q, to)); return to; }, rolls = new Set(S.doc.parts.filter((p) => p.wheel).map((p) => p.id));
+    const walk = (n, to) => { to.push(n.id); n.children.forEach((q) => walk(q, to)); return to; }, rolls = new Set(S.doc.parts.filter((p) => p.wheel && !p.gear).map((p) => p.id));
     // what stands on wheels does not fall
     for (const n of sceneTree(S.doc).loose) { const l = walk(n, []); if (!l.some((id) => rolls.has(id))) l.forEach((id) => loose.add(id)); }
   }
@@ -464,7 +476,7 @@ export function createWorld(api) {
     const falls = aim && !running() && loose.has(aim.id) && !aim.obj.toy;
     const here = w.step && guideAim();
     if (here) label(item().tool === 'string' ? 'Clic per legarlo qui' : 'Clic per posarlo qui', 'ok');
-    else if (!spin && S.strand) label(`${aim.name} · ${S.strand.plus ? 'un punto nuovo qui' : `punto ${S.strand.i + 1}${S.strand.off ? ', non tocca la puleggia' : ''}`}`, S.strand.off ? 'warn' : '');
+    else if (!spin && S.strand) label(`${aim.name} · ${S.strand.plus ? 'un punto nuovo qui' : `${S.strand.end ? 'un capo' : `punto ${S.strand.i + 1}`}${S.strand.off ? ', non tocca la puleggia' : ''}`}`, S.strand.off ? 'warn' : '');
     else if (!spin) label(aim && !S.rimDraft && !(S.hover && S.tool === 'string' && !running()) ? aim.name + (falls ? ' · non attaccato, cadrà' : aim.obj.fixed ? ' · fa parte della sfida' : running() && iced.has(aim.id) ? ' · fermo a mezz\'aria' : '') : '', falls ? 'warn' : '');
     // the cells of the ground around where you are aiming
     const g = !running() && !w.step && item().tool !== 'select' && !S.draw ? view.pickSurface(cx(), cy()) : null;
@@ -480,9 +492,9 @@ export function createWorld(api) {
   function useItem() {
     const it = item();
     if (!it) return;
-    if (it.tool === 'string' && half && !S.stringDraft) { if (half.undo === S.undo && half.d.anchors.every(api.anchorPos)) S.stringDraft = half.d; half = null; }
+    if (it.tool === 'string' && half && !S.stringDraft) { if (half.undo === S.undo && half.d.anchors.every(api.anchorPos) && !RODS[it.kind]) S.stringDraft = half.d; half = null; }
     if (it.tool === 'string' && S.stringDraft) S.stringDraft.kind = it.kind;
-    S.toy = it.toy || null; S.rim = it.rim || null;
+    S.toy = it.toy || null; S.rim = it.rim || null; S.gear = !!it.gear;
     if (w.step) { S.toy = S.rim = null; api.setTool('select', true); return; } // the hologram shows where it goes
     api.setTool(it.tool);
     if (it.tool === 'block' && it.color) S.blockColor = it.color;
@@ -492,10 +504,13 @@ export function createWorld(api) {
     if (it.tool === 'string') S.stringKind = it.kind;
   }
   // Changing tool half way: with two points it is already a string, with one it waits for you to come back.
+  const goesOn = (it) => it?.tool === 'string' && !growing() && !RODS[it.kind] === !RODS[S.stringDraft?.kind]; // the same line, with another thing
   let half = null; // `undo` tells one project from another
   function leaveString() {
     const d = S.stringDraft;
     if (!d) return;
+    if (d.grow) { api.finishString(true); api.select(null); return; }
+    if (RODS[d.kind]) { S.stringDraft = null; api.updateNodes(); api.clearGhost(); return; }
     const tied = d.anchors.findLastIndex((a) => a.t !== 'pulley') + 1, n = count();
     if (tied > 1) { newFrom = S.doc.nextId; api.finishString(); if (count() !== n) afterBuild(n); else api.select(null); api.toast(`Filo teso tra ${tied} punti. Z lo toglie.`); }
     else { half = { d, undo: S.undo }; S.stringDraft = null; api.updateNodes(); api.clearGhost(); if (d.anchors.length) api.toast('Il filo ti aspetta: riprendi il Filo e continua da dove eri.'); }
@@ -534,7 +549,7 @@ export function createWorld(api) {
         if (it.toy === 'magnet') { holdToBeam(c.onto, c.c); if (!told.magnet) { told.magnet = true; api.toast('Nella prova V accende la calamita: attira le cose sciolte qui vicino e le tiene finché non premi di nuovo.'); } }
         afterBuild(n);
       }
-    } else if (it.rim) {
+    } else if (it.rim || it.tool === 'pulley') {
       if (!api.startRim(x, y)) { press = null; nothingHere(); }
     } else if (it.tool === 'block') {
       const c = api.blockCellAt(x, y);
@@ -546,10 +561,16 @@ export function createWorld(api) {
       api.onClick(x, y);
       if (press.second) { S.draw = null; api.updateGhost(x, y); afterBuild(n); } else if (S.draw) sound('pick'); else nothingHere();
     } else {
-      const pts = S.stringDraft?.anchors.length || 0;
+      const pts = S.stringDraft?.anchors.length || 0, grown = growing(), undos = S.undo.length;
       api.updateGhost(x, y);
       const socket = S.hover;
+      if (it.tool === 'string' && !RODS[it.kind] && !socket && !S.stringDraft && aim?.coll === 'strings') { // on the end of a string: carry on with that one
+        api.aimStrand(aim.id, aim.point);
+        if (S.strand?.end && extend()) { press = null; return; }
+        api.aimStrand(null);
+      }
       api.onClick(x, y);
+      if (grown && !S.stringDraft) { grew(S.undo.length !== undos); return; }
       if (it.tool === 'string') {
         if (S.stringDraft && S.stringDraft.anchors.length > pts) sound('pick');
         else if (!S.stringDraft && count() === n && !pts) nothingHere();
@@ -622,21 +643,21 @@ export function createWorld(api) {
     for (const id of held) { const p = S.doc.parts.find((q) => q.id === id), o = view.objects.get(id)?.group; if (o) did.lift = Math.max(did.lift, o.position.z - p.c[2]); }
     if (!running() || held.length) did.dropped = false; else if (did.lift > 5) did.dropped = true;
     // and with the crate, whatever lifts it: how high it is now, how far from where it was, put down again
-    let up = 0, away = 0;
-    if (running()) for (const p of S.doc.parts) if (p.toy === 'crate') { const o = view.objects.get(p.id)?.group; if (o) { up = Math.max(up, o.position.z - p.c[2]); away = Math.max(away, Math.hypot(o.position.x - p.c[0], o.position.y - p.c[1])); } }
+    let up = 0, away = 0, fell = false;
+    if (running()) for (const p of S.doc.parts) if (p.toy === 'crate') { const o = view.objects.get(p.id)?.group; if (o) { up = Math.max(up, o.position.z - p.c[2]); fell ||= o.position.z - p.c[2] < -30; away = Math.max(away, Math.hypot(o.position.x - p.c[0], o.position.y - p.c[1])); } }
     did.high = Math.max(did.high || 0, up);
-    return { up, away, landed: did.high > 30 && up < 2.5 && away > 60, running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size, holding: held.length, lift: did.lift, dropped: did.dropped };
+    return { up, away, fell, landed: did.high > 30 && up < 2.5 && away > 60, running: running(), riding: ride.on, driven: did.driven, thrown: did.thrown, moved: did.motors.size, holding: held.length, lift: did.lift, dropped: did.dropped };
   }
   let guideHtml = '';
   function tickGuide(now, challenge) {
     const s = guide.tick(now, !running() && w.state === 'play') || guide.state(), el = $('wQuest');
     arrow(w.state === 'play' ? guide.target : null);
     if (!s) { guideHtml = ''; did.i = null; if (w.step) { w.step = null; useItem(); holdItem(); drawBar(); drawTip(); } return false; }
-    const own = s.have.filter((p, k) => p && (s.parts[k].coll === 'winches' || (!s.parts[k].coll && isServo(p)))), all = api.motors();
+    const own = s.have.filter((p, k) => p && (s.parts[k].coll === 'winches' || s.parts[k].kind === 'piston' || (!s.parts[k].coll && isServo(p)))), all = api.motors();
     const pull = all.find((m) => m.kind === 'magnet' && s.have.some((p) => p?.id === m.id));
     const told1 = (t) => t.replace('{m}', letter(pull?.keys[0]) || 'il suo tasto').replace(/\{(\d)([+-])\}/g, (_, n, d) => letter(all.find((m) => m.id === own[n - 1]?.id)?.keys[d === '+' ? 0 : 1]) || 'il suo tasto');
     if (!running() && s.i !== did.i) { did.i = s.i; w.step = s.next ? itemFor(s.next) : null; if (w.step && !ITEMS.has(w.step)) w.step = bar[0]; useItem(); holdItem(); drawBar(); drawTip(); }
-    if (s.knots && !running() && w.step) { if (now - ropeT > 33) { ropeT = now; view.showRoute(guide.rope(), '#ff7a35', true); } } else if (ropeT) { ropeT = 0; view.showRoute(null); }
+    if (s.knots && !running() && w.step) { if (now - ropeT > 33) { ropeT = now; const r = guide.rope(); if (r?.kind) view.showRod(r.kind, r.pts, r.feet.map((at) => ({ at })), true); else view.showRoute(r, '#ff7a35', true); } } else if (ropeT) { ropeT = 0; view.showRoute(null); }
     if (challenge && running()) { game.hint = s.next ? '' : told1(s.plan.how); guideHtml = ''; return false; }
     let body;
     if (s.next) body = `<b>${s.plan.name}<em>${s.i + 1} di ${s.total}</em></b><span>${s.note}</span><i class="wprog"><u style="width:${(s.i / s.total) * 100}%"></u></i><small>Clicca sulla ${s.next.anchors ? 'pallina' : 'sagoma'} azzurra. H chiude la guida.</small>`;
@@ -669,10 +690,11 @@ export function createWorld(api) {
   function leaveRim(n) {
     const r = api.placeRim();
     if (!r) { sound('no'); return; }
-    if (r.size !== S.rim) { bar[w.slot] = 'rim:' + r.size; save(); useItem(); holdItem(); drawBar(); }
+    if (item().tool === 'pulley') { if (r.size !== item().r) { bar[w.slot] = 'pulley:' + r.size; save(); useItem(); holdItem(); drawBar(); } afterBuild(n); return; }
+    if (r.size !== S.rim) { bar[w.slot] = (S.gear ? 'gear:' : 'rim:') + r.size; save(); useItem(); holdItem(); drawBar(); }
     afterBuild(n);
-    if (r.on !== 'floor') sound('stick');
-    if (!told.rim) { told.rim = true; api.toast(r.on === 'shaft' ? 'La ruota gira col motore. Quando la macchina è pronta: P, poi E per salire e guidare.' : r.on === 'hole' ? 'Qui la ruota gira libera. Su un motore N20 o TT invece spinge.' : 'Ruota posata sul prato: per montarla guarda l\'albero di un motore o un foro.'); }
+    if (r.on !== 'floor' || r.meshed) sound('stick');
+    if (S.gear) { if (!told.gear) { told.gear = true; api.toast(r.meshed ? 'Ingranano: quando uno gira, gira anche l\'altro, al contrario.' : 'Mettine un altro accanto, bordo contro bordo: prende da solo la misura giusta.'); } } else if (!told.rim) { told.rim = true; api.toast(r.on === 'shaft' ? 'La ruota gira col motore. Quando la macchina è pronta: P, poi E per salire e guidare.' : r.on === 'hole' ? 'Qui la ruota gira libera. Su un motore N20 o TT invece spinge.' : 'Ruota posata sul prato: per montarla guarda l\'albero di un motore o un foro.'); }
   }
   // How far you have looked away since you pressed, in sizes: up or to a side makes it bigger, down smaller.
   function rimSteps() {
@@ -692,13 +714,37 @@ export function createWorld(api) {
   function tieNode() {
     const d = S.nodeDrag;
     if (d.moved) api.updateNodeDrag(cx(), cy());
+    if (d.now?.wrap) { if (api.wrapEnd(cx(), cy())) { sound('pick'); holdItem(); drawTip(); } return; }
     if (d.bad || (d.moved && d.now?.loose)) { sound('no'); return; } // it says why under the crosshair
     const gone = d.now?.gone, at = d.now?.way.pts, done = api.endNode();
     if (done && !gone && at) { const p = api.anchorPos(d.cand[d.now.at]); if (p) burst(p, '#63e06a', 7); }
     sound(done ? (gone ? 'pop' : 'stick') : 'pop'); if (done) swing = 1;
     api.select(null); useItem(); drawTip();
   }
-  const strung = () => api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.');
+  // On from an end that stays where it is: the one in your hand, the one you look at, or the one tied
+  // where the string you hold would begin. False if there is none.
+  function extend() {
+    const d = S.nodeDrag, t = d?.end ? { id: d.sid, i: d.i } : d ? null : S.strand?.end ? S.strand : item()?.tool === 'string' && !RODS[item().kind] && !S.stringDraft && !w.step ? api.endHere() : null;
+    if (!t || RODS[S.doc.strings.find((s) => s.id === t.id)?.kind]) return false;
+    if (!api.growString(t.id, t.i, true)) { sound('no'); api.toast('Da questo capo tira il verricello: allunga il filo dall\'altro capo.'); return true; }
+    outline.visible = frame.visible = false; api.setHover(null); spun = null;
+    sound('pick'); holdItem(); drawTip();
+    return true;
+  }
+  // The end is tied, or put back where it was.
+  function grew(changed) {
+    press = null; api.select(null); useItem(); holdItem();
+    sound(changed ? 'stick' : 'pop'); if (changed) swing = 1;
+    drawTip();
+  }
+  const strung = () => {
+    const { kind } = item();
+    if (!RODS[kind]) { api.toast('Filo teso. Clic su un altro punto per cominciarne uno nuovo.'); return; }
+    sound('stick');
+    if (told[kind]) return;
+    told[kind] = true;
+    api.toast(kind === 'spring' ? 'Molla montata: vuole restare lunga così. Con F la fai più dura o più morbida.' : `Pistone montato. Nella prova ${api.motors().find((m) => m.kind === 'piston')?.keys.map(letter).join(' lo allunga e ')} lo accorcia.`);
+  };
   function nothingHere() { sound('no'); api.toast(aim ? 'Qui non c\'è un foro libero: spostati un po\' o guarda un\'altra faccia.' : 'Si costruisce sul prato e sui pezzi già posati, le colline sono solo da esplorare. Premi C per tornare.'); }
   // Carrying: a click takes, another leaves. Holding the button down and letting go works too.
   function take3d({ copy = false, whole = shift() } = {}) {
@@ -746,7 +792,7 @@ export function createWorld(api) {
       S.draw = null; afterBuild(pr.n);
     } else if (S.stringDraft && held) { // the same with a string: from the point you pressed to the one you let go on
       api.updateGhost(cx(), cy());
-      if (api.newPoint()) { const pts = S.stringDraft.anchors.length; api.onClick(cx(), cy()); if (!S.stringDraft) { useItem(); afterBuild(pr.n); strung(); } else if (S.stringDraft.anchors.length > pts) sound('pick'); }
+      if (api.newPoint()) { const pts = S.stringDraft.anchors.length, grown = growing(); api.onClick(cx(), cy()); if (grown && !S.stringDraft) { grew(true); return; } if (!S.stringDraft) { useItem(); afterBuild(pr.n); strung(); } else if (S.stringDraft.anchors.length > pts) sound('pick'); }
     }
     drawTip();
   }
@@ -763,7 +809,7 @@ export function createWorld(api) {
     else if (S.carry) { api.carry.cancel(); cues.clear(); press = null; useItem(); sound('pop'); }
     else if (S.blockDraft || S.rimDraft) { S.blockDraft = S.rimDraft = null; press = null; }
     else if (S.draw) S.draw = null;
-    else if (S.stringDraft) { api.undoPoint(); if (!S.stringDraft.anchors.length) S.stringDraft = null; api.updateNodes(); }
+    else if (S.stringDraft) { const grown = growing(); api.undoPoint(); if (!S.stringDraft?.anchors.length) S.stringDraft = null; if (grown && !S.stringDraft) { useItem(); holdItem(); sound('pop'); } api.updateNodes(); }
     else return false;
     api.updateGhost(cx(), cy()); drawTip();
     return true;
@@ -804,7 +850,7 @@ export function createWorld(api) {
   function pickItem() {
     if (!aim || running()) return;
     const o = aim.obj;
-    const key = aim.coll === 'parts' ? (o.toy ? 'toy:' + o.toy : o.magnet ? 'magnet' : o.ramp ? 'ramp' : o.wheel ? 'rim:' + Math.max(...o.s) : isBlock(o) ? 'block:' + o.color : isServo(o) ? 'servo:' + o.model : 'beam') : aim.coll === 'pins' ? 'pin:' + o.type : aim.coll === 'pulleys' ? 'pulley:' + o.r : aim.coll === 'winches' ? 'winch' : o.kind === 'elastic' ? 'elastic' : 'string';
+    const key = aim.coll === 'parts' ? (o.toy ? 'toy:' + o.toy : o.magnet ? 'magnet' : o.ramp ? 'ramp' : o.gear ? 'gear:' + Math.max(...o.s) : o.wheel ? 'rim:' + Math.max(...o.s) : isBlock(o) ? 'block:' + o.color : isServo(o) ? 'servo:' + o.model : 'beam') : aim.coll === 'pins' ? 'pin:' + o.type : aim.coll === 'pulleys' ? 'pulley:' + o.r : aim.coll === 'winches' ? 'winch' : o.kind;
     if (!ITEMS.has(key)) return;
     const i = bar.indexOf(key);
     if (i >= 0) setSlot(i); else { bar[place()] = key; save(); setSlot(place()); }
@@ -832,6 +878,7 @@ export function createWorld(api) {
     return p ? [p] : null;
   }
   function turn(how, dir = 1) {
+    if (!running() && (S.nodeDrag?.rod || S.strand?.rod || RODS[S.stringDraft?.kind])) return; // it is straight, however you turn it
     if (!running() && (S.nodeDrag || S.stringDraft || S.strand)) { // on a string: the other way round the pulley
       const off = !S.nodeDrag && !S.stringDraft && S.strand.pulley;
       if (api.flipNode()) { sound('turn'); if (off) useItem(); } else if (!S.stringDraft) api.toast('Un filo si gira solo attorno a una puleggia: guarda quel punto e premi R.');
@@ -1080,12 +1127,12 @@ export function createWorld(api) {
 
   // ---------------------------------------------------------------- interface
   function setSlot(i) {
-    if (ITEMS.get(bar[(i + bar.length) % bar.length])?.tool !== 'string') leaveString();
+    if (!goesOn(ITEMS.get(bar[(i + bar.length) % bar.length]))) leaveString();
     if (S.carry || S.nodeDrag) stepBack();
     w.step = null;
     if (w.slot !== HAND) w.last = w.slot;
     w.slot = (i + bar.length) % bar.length;
-    press = null; S.rimLay = 0;
+    press = null; S.rimLay = item()?.gear ? 2 : 0; // a gear lies flat on the grass until you turn it
     useItem(); holdItem(); drawBar(); drawTip();
   }
   // Q: the hand, and back to what you had.
@@ -1141,16 +1188,25 @@ export function createWorld(api) {
       const name = c.kind === 'group' && c.whole ? 'Tutta la macchina' : c.main.name || (c.parts.includes(c.main) ? partLabel(c.main) : 'Puleggia');
       return [name, [['L', 'lascia qui'], ...(c.kind === 'wheel' ? [] : [['R', 'gira'], ['T', 'ribalta'], ['W', c.kind === 'beam' ? 'inclina di poco' : 'ruota di lato'], ['R + mouse', 'giralo come vuoi']]), ['D', 'annulla']]];
     }
-    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
+    if (S.nodeDrag?.rod) { const d = S.nodeDrag, s = S.doc.strings.find((q) => q.id === d.sid); return [`Un capo ${s.kind === 'spring' ? 'della molla' : 'del pistone'}`, [...(!d.moved ? [['L', 'guarda dove deve arrivare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : 'mettilo qui']]), ['D', 'annulla']]]; }
+    if (S.nodeDrag) { const d = S.nodeDrag; return [d.plus ? 'Un punto nuovo' : `Punto ${d.i + 1} del filo`, [...(!d.moved ? [['L', 'guarda dove deve passare e clicca']] : d.bad ? [] : [['L', d.now?.loose ? 'guarda un pezzo o il prato' : d.now?.idle ? 'lascialo com\'era' : d.now?.gone ? 'toglilo dal filo' : d.now?.wrap ? 'gira attorno alla puleggia' : d.end ? 'legalo qui' : 'passa da qui']]), ...(d.end && S.doc.strings.find((s) => s.id === d.sid)?.anchors[d.i]?.t !== 'winch' ? [['T', 'tienilo dov\'era e allunga']] : []), ...(d.pulley ? [['R', 'dall\'altra parte']] : []), ['D', 'annulla']]]; }
     if (S.draw) return [it.name, [['L', 'finisce qui'], ['Shift', 'angoli più fini'], ['D', 'annulla']]];
-    if (S.stringDraft) { const n = S.stringDraft.anchors.length; return [`${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', n ? 'passa anche di qui' : 'comincia da qui'], ...(S.stringDraft.anchors.findLastIndex((a) => a.t !== 'pulley') > 0 ? [['F', 'finisci']] : []), ...(S.stringDraft.anchors.some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', n > 1 ? 'togli l\'ultimo punto' : 'annulla']]]; }
+    if (S.stringDraft && RODS[S.stringDraft.kind]) return [it.name, [['L', S.hover ? 'finisce qui' : 'guarda dove deve arrivare'], ['D', 'annulla']]];
+    if (S.stringDraft) {
+      const l = S.stringDraft.anchors, n = l.length, g = growing(), round = l[n - 1]?.t === 'pulley', more = !g || n > g.base;
+      return [g ? (g.once ? `Un capo del ${it.name.toLowerCase()}` : `Allunghi il ${it.name.toLowerCase()}`) : `${it.name}, ${n} ${n === 1 ? 'punto' : 'punti'}`, [['L', round && (!S.hover || S.hover.id === l[n - 1].id) ? 'ora guarda dove deve arrivare' : S.hover?.t === 'pulley' && n ? 'gira attorno alla puleggia' : g?.once ? 'legalo qui' : n ? 'passa anche di qui' : 'comincia da qui'], ...(more && !round && n > 1 ? [['F', 'finisci']] : []), ...(l.slice(-2).some((a) => a.t === 'pulley') ? [['R', 'puleggia dall\'altra parte']] : []), ['D', more && n > 1 ? 'togli l\'ultimo punto' : 'annulla']]];
+    }
+    if (S.rimDraft && it.tool === 'pulley') return [`Puleggia Ø ${S.rimDraft.size * 2}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
+    if (S.rimDraft && S.gear) return [`Ingranaggio ${GEARS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirlo, in giù per rimpicciolirlo'], ['D', 'annulla']]];
     if (S.rimDraft) return [`Ruota ${WHEELS[S.rimDraft.size]}`, [['L', 'tieni premuto e guarda in su per ingrandirla, in giù per rimpicciolirla'], ['D', 'annulla']]];
     if (S.blockDraft) return [it.name, [['L', 'tieni premuto e guarda più in là per allungarlo'], ['D', 'annulla']]];
     if (w.step) return [it.name, [['L', it.tool === 'string' ? 'legalo sulla pallina azzurra' : 'posalo sulla sagoma'], ...(placed < 3 ? [['W A S D', 'cammina'], ['Spazio', 'salta']] : []), ['Z', 'annulla'], ['H', 'chiudi la guida']]];
-    if (S.strand && aim) { const t = S.strand; return [`${aim.name}, ${t.plus ? 'punto nuovo' : `punto ${t.i + 1}`}`, [['L', t.plus ? 'fallo passare da un\'altra parte' : 'spostalo'], ...(t.plus || t.end ? [] : [['D', 'toglilo']]), ...(t.pulley ? [['R', 'dall\'altra parte']] : []), ['F', 'impostazioni']]]; }
+    if (S.strand?.rod && aim) return [aim.name, [['L', 'sposta questo capo'], ['F', 'impostazioni']]];
+    if (S.strand && aim) { const t = S.strand; return [`${aim.name}, ${t.plus ? 'punto nuovo' : `punto ${t.i + 1}`}`, [['L', t.plus ? 'fallo passare da un\'altra parte' : 'spostalo'], ...(t.plus || t.winch ? [] : [['D', t.end ? 'allungalo' : 'toglilo']]), ...(t.pulley ? [['R', 'dall\'altra parte']] : []), ['F', 'impostazioni']]]; }
     const part = aim?.coll === 'parts', list = [];
+    if (it.tool === 'string' && !RODS[it.kind] && api.endHere()) return [it.name, [['L', 'comincia da qui'], ['T', 'allunga quello che finisce qui'], ...(part && !aim.obj.fixed ? [['F', 'impostazioni'], ['D', 'rompi']] : [])]];
     if (aim?.obj.fixed) return [it.name, it.tool === 'select' ? [] : [['L', it.act]]];
-    if (it.tool !== 'select' || aim) list.push(['L', it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : it.rim && S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirla' : it.act]);
+    if (it.tool !== 'select' || aim) list.push(['L', it.gear ? (S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirlo' : S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirlo' : it.act) : it.rim && S.hover?.t === 'shaft' ? 'monta sull\'albero, tieni premuto per ingrandirla' : (it.rim || it.tool === 'pulley') && S.hover?.t === 'hole' ? 'monta, tieni premuto per ingrandirla' : it.act]);
     if (handy()) {
       if (part) list.push(['D', 'prendi tutta la macchina'], ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['K', 'metti nel garage']);
       else if (aim) list.push(['F', 'impostazioni']);
@@ -1159,7 +1215,7 @@ export function createWorld(api) {
     if (it.tool === 'servo' && S.hover) list.push(['R', 'giralo'], ['T', 'ribaltalo'], ...(aim ? [['D', 'rompi']] : []));
     else if (rimFree()) list.push(['R', 'gira'], ['T', S.rimLay === 2 ? 'raddrizza' : 'sdraia']);
     else if (ready()) list.push(['R', 'gira'], ['T', 'ribalta'], ...(aim ? [['D', 'rompi']] : []));
-    else if (part && it.rim) { const of = isServo(aim.obj) ? 'il motore' : isBeam(aim.obj) ? 'la trave' : aim.obj.wheel ? 'la ruota' : 'il blocco'; list.push(['Q', 'mano'], ['R', `gira ${of}`], ['T', `ribalta ${of}`], ['F', 'impostazioni'], ['D', 'rompi']); }
+    else if (part && (it.rim || it.tool === 'pulley' || it.tool === 'winch')) { const of = isServo(aim.obj) ? 'il motore' : isBeam(aim.obj) ? 'la trave' : aim.obj.gear ? 'l\'ingranaggio' : aim.obj.wheel ? 'la ruota' : 'il blocco'; list.push(['Q', 'mano'], ['R', `gira ${of}`], ['T', `ribalta ${of}`], ['F', 'impostazioni'], ['D', 'rompi']); }
     else if (part) list.push(['Q', 'mano'], ['R', 'gira'], ['T', 'ribalta'], ['F', 'impostazioni'], ['D', 'rompi']);
     else if (aim) list.push(['F', 'impostazioni'], ['D', 'rompi']);
     return [it.name, list];
@@ -1182,7 +1238,7 @@ export function createWorld(api) {
     $('wName').textContent = name;
     if (w.touch) { $('wJump').textContent = ride.on ? 'Clacson' : 'Salta'; // what a tap does in words, everything else as buttons
       const tap = !running() && !S.carry && list.find(([k]) => k === 'L');
-      $('wTip').innerHTML = (tap ? '<span class="wtap"></span>' : '') + `<div class="wdo">${buttonsOf([...list.filter(([k]) => k !== 'Q'), ...(!running() && !S.carry && aim?.coll === 'parts' && !handy() && !aim.obj.fixed && list.some(([k]) => k === 'R') ? [['V', 'copia']] : [])], !!(S.carry || S.drag || S.nodeDrag))}</div>`;
+      $('wTip').innerHTML = (tap ? '<span class="wtap"></span>' : '') + `<div class="wdo">${buttonsOf([...list.filter(([k]) => k !== 'Q'), ...(!running() && !S.carry && !S.stringDraft && aim?.coll === 'parts' && !handy() && !aim.obj.fixed && list.some(([k]) => k === 'R') ? [['V', 'copia']] : [])], !!(S.carry || S.drag || S.nodeDrag))}</div>`;
       if (tap) $('wTip').firstChild.textContent = say(`Un tocco: ${tap[1]}`);
       return;
     }
@@ -1348,7 +1404,7 @@ export function createWorld(api) {
       b.onclick = () => { if (stow()) drawGarage(); };
       sec.lastChild.appendChild(b);
     } else if (!list.length) sec.lastChild.outerHTML = '' + `<p>${say('Qui tieni le tue macchine: costruiscine una, guardala e premi K. Poi la richiami da qui in ogni prato e in ogni sfida.')}</p>`;
-    const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts })));
+    const pic = pictures(view, list.map((m) => ({ key: m.id, parts: m.doc.parts, doc: m.doc.strings && m.doc })));
     for (const m of list) {
       const d = document.createElement('div');
       d.className = 'wcar';
@@ -1391,7 +1447,7 @@ export function createWorld(api) {
     api.challenge(c, (yours) => { goHome(); if (yours) api.toast('Ecco la macchina che avevi lasciato qui. Per ripartire da zero: Esc, Sfide, "Ricomincia da capo".'); });
     goHome();
   }
-  function take(key, i) { if (ITEMS.get(key).tool !== 'string') leaveString(); w.step = null; bar[i] = key; save(); w.slot = i; useItem(); holdItem(); drawBar(); drawTip(); sound('pick'); }
+  function take(key, i) { if (!goesOn(ITEMS.get(key))) leaveString(); w.step = null; bar[i] = key; save(); w.slot = i; S.rimLay = ITEMS.get(key).gear ? 2 : 0; useItem(); holdItem(); drawBar(); drawTip(); sound('pick'); }
 
   // ---------------------------------------------------------------- mouse and keyboard
   let dragLook = null;
@@ -1407,7 +1463,7 @@ export function createWorld(api) {
     if (ride.on) return; // both hands on the wheel
     if (b === 0) (isDown ? useDown : useUp)();
     else if (b === 1) { if (isDown) pickItem(); }
-    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: when, yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
+    else if (b === 2) { if (!isDown) { breaking = 0; if (S.carry && press?.right) useUp(); return; } if (running()) { const id = S.drag ? S.drag.partId : pickNear()?.id; if (S.drag) letGo(); if (id !== undefined) freeze(id); return; } if (stepBack()) return; if (S.strand?.rod) return; if (S.strand?.end && extend()) return; if (S.strand && !S.strand.plus && !S.strand.end) { const i = S.strand.i; api.select(aim.id); api.removeNode(i); api.select(null); sound('pop'); return; } if (handy()) { press = { t: when, yaw: w.yaw, pitch: w.pitch, right: true }; if (!take3d({ whole: true })) press = null; return; } breakIt(); breaking = performance.now() + 380; }
   }
   canvas.addEventListener('pointerdown', (e) => {
     if (w.on && w.state === 'edit') { // the numbers of a string: drag one to move it, right click takes it away
@@ -1480,9 +1536,9 @@ export function createWorld(api) {
       else if (c === 'KeyP') toggleRun();
       else if (c === 'KeyX' && running()) setSlow(S.speed === 1);
       else if (c === 'KeyR' && !running()) { spin = { x: 0, y: 0, used: false, t: now, dir: e.shiftKey ? -1 : 1 } }
-      else if (c === 'KeyT' && !running()) turn('tilt', e.shiftKey ? -1 : 1);
+      else if (c === 'KeyT' && !running()) { if (!extend()) turn('tilt', e.shiftKey ? -1 : 1); }
       else if (S.carry && c.startsWith('Arrow')) { turn(c === 'ArrowLeft' || c === 'ArrowRight' ? 'yaw' : 'tilt', c === 'ArrowRight' || c === 'ArrowUp' ? 1 : -1); return; }
-      else if ((c === 'KeyF' || c === 'Enter') && S.stringDraft) { const n = count(); api.finishString(); useItem(); if (count() !== n) { afterBuild(n); strung(); } drawTip(); }
+      else if ((c === 'KeyF' || c === 'Enter') && S.stringDraft) { const n = count(), grown = growing(), ok = api.finishString(); if (grown && !S.stringDraft) { grew(ok); return; } useItem(); if (count() !== n) { afterBuild(n); strung(); } drawTip(); }
       else if (c === 'KeyF' && !ride.on && !S.nodeDrag) openEdit();
       else if (c === 'KeyG' && !running()) { if (S.nodeDrag) tieNode(); else if (S.carry) dropIt(); else take3d(); }
       else if (c === 'KeyQ' && !running() && !S.carry && !S.nodeDrag) toggleHand();
@@ -1564,13 +1620,13 @@ export function createWorld(api) {
     const first = fresh(), wins = CHALLENGES.filter((c) => game.best[c.id] !== undefined).length;
     $('wPlay').innerHTML = first ? '<b>Costruisci la tua prima macchina</b><small>Dieci pezzi, uno alla volta. Poi ci sali e la guidi</small>' : `<b>${w.walked > 0 ? 'Riprendi' : 'Entra nel mondo'}</b>`;
     $('wSfideN').textContent = wins ? `${wins} di ${CHALLENGES.length} vinte` : `${CHALLENGES.length} missioni da vincere`;
-    $('wPlansN').textContent = 'Macchinina, gru, catapulta, braccio';
+    $('wPlansN').textContent = 'Macchinina, gru, camion, catapulta';
   }
   function openPlans() {
     setState('plans'); unlock();
     const el = $('wPlanCards');
     el.innerHTML = '';
-    const pic = pictures(view, PLANS.map((p) => { const { doc } = planDoc(p); return { key: 'guida:' + p.id, parts: doc.parts.filter((q) => q.toy !== 'crate' || doc.strings.length), pulleys: doc.pulleys, winches: doc.winches, ropes: doc.strings.map((s) => stringRoute(doc, s.anchors)).filter(Boolean) }; }));
+    const pic = pictures(view, PLANS.map((p) => { const { doc } = planDoc(p); return { key: 'guida:' + p.id, doc, parts: doc.parts.filter((q) => q.toy !== 'crate' || doc.strings.length), pulleys: doc.pulleys, winches: doc.winches, ropes: doc.strings.filter((s) => !RODS[s.kind]).map((s) => stringRoute(doc, s.anchors)).filter(Boolean) }; }));
     for (const p of PLANS) {
       const b = document.createElement('button');
       b.dataset.id = p.id;
@@ -1655,6 +1711,7 @@ export function createWorld(api) {
     // the light follows you, on a coarse grid so shadows do not shimmer
     const gx = Math.round(w.pos.x / 40) * 40, gy = Math.round(w.pos.y / 40) * 40;
     view.shine(gx, gy);
+    view.ends = !running() && w.state === 'play' && handy();
     view.peek = !running() && w.state === 'play' && (item().tool === 'string' || !!S.nodeDrag || !!S.strand);
     if (w.state === 'play' && now - ghostT > 33) {
       ghostT = now;

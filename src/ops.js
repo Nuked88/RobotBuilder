@@ -2,7 +2,7 @@
 // bill of materials, interference check. Pure functions on the document.
 import {
   P, isBeam, isBlock, isServo, fam, pinMembers, mountOf, shiftItem, docBounds, solidBox, boxesOverlap, holeWorld, partLabel,
-  PIN_LABEL, SERVO_MODELS, emptyDoc, motorName, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
+  PIN_LABEL, STRING_LABEL, SERVO_MODELS, emptyDoc, motorName, FLOOR, glueLinks, shaftMembers, toWorld, toFam, famDir, NVEC, guideWorld, localToWorld, worldToLocal, wheelWorld, rad,
 } from './model.js';
 
 const COLLS = ['parts', 'pins', 'pulleys', 'winches', 'strings'];
@@ -151,11 +151,11 @@ export function bom(doc, lengths = {}) {
   for (const p of doc.pulleys) add(`Puleggia Ø ${p.r * 2}`, p.id);
   for (const w of doc.winches) add('Verricello' + (w.model ? ' ' + w.model : ''), w.id);
   const out = [...rows.values()];
-  for (const kind of ['string', 'elastic']) {
+  for (const kind of ['string', 'elastic', 'spring', 'piston']) {
     const list = doc.strings.filter((s) => s.kind === kind);
     if (!list.length) continue;
     const mm = list.reduce((a, s) => a + (lengths[s.id] ?? 0) * 1000, 0);
-    out.push({ label: kind === 'elastic' ? 'Elastico' : 'Filo', count: list.length, ids: list.map((s) => s.id), note: mm ? `${Math.round(mm)} mm in tutto` : '' });
+    out.push({ label: STRING_LABEL[kind], count: list.length, ids: list.map((s) => s.id), note: mm ? `${Math.round(mm)} mm in tutto` : '' });
   }
   return out;
 }

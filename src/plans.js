@@ -51,6 +51,29 @@ const CRANE_GLUE = [[10, 11], [12, 13]];
 // The same car with a wide bumper.
 const bumper = (x, y) => [say(block([x - 8, y + 40, 24], [3, 3, 1], '#2b2f36'), 'Un muso più lungo, che superi le ruote.'), say(block([x - 40, y + 64, 24], [11, 1, 1], '#f2b51c'), 'E un paraurti largo quanto la macchina.')];
 
+// A tipper: the car, longer, with a bed that turns on a pin at the back and a piston under it.
+const tipper = () => {
+  const wheel = (s, y) => wheelAt('x', y, 24, s * 5, 5), motor = (s, y) => servo({ model: 'N20', n: 'x', x: y, z: 24, layer: s * 5, ...(s < 0 ? { dir: -1 } : {}) });
+  return [
+    say(block([-8, -40, 24], [3, 11, 1], '#2a6fdb'), 'Il telaio, più lungo di quello della macchinina.'),
+    say(motor(-1, -32), 'Quattro motori che girano senza fine.'), motor(1, -32), motor(-1, 32), motor(1, 32),
+    say(wheel(-1, -32), 'E quattro ruote sui loro alberi.'), wheel(1, -32), wheel(-1, 32), wheel(1, 32),
+    say(block([-8, 24, 32], [3, 3, 3], '#2a6fdb'), 'La cabina, davanti.'),
+    say(block([0, -40, 32], [1, 1, 3], '#2b2f36'), 'Un sostegno dietro: lì in cima il cassone farà perno.'),
+    say(beam({ n: 'x', x: -40, z: 48, layer: 1, angle: 0, holes: 7 }), 'Due travi, tenute al sostegno da un perno liscio: possono girare.'),
+    beam({ n: 'x', x: -40, z: 48, layer: -1, angle: 0, holes: 7 }),
+    say(block([-24, -32, 56], [7, 6, 1], '#f2b51c'), 'Il fondo del cassone, appoggiato sulle travi.'),
+    say(block([-24, -32, 64], [1, 6, 2], '#f2b51c'), 'Le sponde. Dietro resta aperto.'), block([24, -32, 64], [1, 6, 2], '#f2b51c'), block([-16, 8, 64], [5, 1, 2], '#f2b51c'),
+    {
+      coll: 'strings', kind: 'piston', anchors: [
+        { t: 'pt', of: 0, p: [8, 56, 8], note: 'Il pistone, due clic. Il primo sul telaio, dietro la cabina.' },
+        { t: 'pt', of: 13, p: [24, 16, -8], note: 'Il secondo sotto il cassone: allungandosi lo spinge in su.' },
+      ],
+    },
+    say(toyPart('crate', [-8, -24, 64]), 'E una cassa da scaricare.'),
+  ];
+};
+
 export const PLANS = [
   {
     id: 'auto', name: 'Macchinina', sub: 'Quattro ruote, e poi ci sali e guidi', level: 'Per cominciare',
@@ -119,6 +142,16 @@ export const PLANS = [
       ['{2-} la fa scendere: posala a terra', (c) => c.landed],
     ],
     after: 'Con la mano (0) i punti del filo si spostano: aggiungi una seconda puleggia e fallo passare anche da lì.',
+  },
+  {
+    id: 'camion', name: 'Camion ribaltabile', sub: 'Lo guidi, poi un pistone alza il cassone e scarica', level: 'Per imparare il pistone',
+    parts: tipper(), glue: [[11, 13], [12, 13]], pins: [{ n: 'x', x: -40, z: 48, lo: -1, hi: 1, type: 'hinge' }],
+    then: [
+      ['Premi P per metterlo in moto', (c) => c.running],
+      ['Guarda il camion e premi E per salire', (c) => c.riding],
+      ['Tieni premuto {5+}: il pistone alza il cassone e la cassa scivola giù', (c) => c.fell],
+    ],
+    after: 'Torna a costruire con P, guarda il pistone e premi F: con "Scatta e torna indietro" il cassone scarica di colpo.',
   },
   {
     id: 'gru', name: 'Gru con la calamita', sub: 'La guidi, prendi una cassa, la porti dove vuoi', level: 'La più divertente',

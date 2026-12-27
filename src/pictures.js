@@ -2,6 +2,7 @@
 import { THREE } from './scene.js';
 import { docBounds, partPose } from './model.js';
 import { mirror } from './look.js';
+import { drawRods } from './rods.js';
 
 const cache = new Map();
 // One small studio for all of them: opening a drawing context each time is slow, and browsers allow only a few.
@@ -15,13 +16,13 @@ function open(w, h) {
   sc.add(sun, sky); sc.environment = mirror(r); sc.environmentIntensity = 0.4;
   return (studio = { r, sc });
 }
-// sets: [{key, parts, zone, pulleys, winches, ropes}], ropes being points in mm. Returns a map key -> picture. Each is drawn once and remembered.
+// sets: [{key, parts, zone, pulleys, winches, ropes, doc}], ropes being points in mm; `doc` for its springs and pistons. Returns a map key -> picture. Each is drawn once and remembered.
 export function pictures(view, sets, w = 240, h = 160) {
   const todo = sets.filter((s) => !cache.has(s.key));
   if (todo.length) {
     const { r, sc } = open(w, h), cam = new THREE.OrthographicCamera(-w / h, w / h, 1, -1, -50, 50);
     cam.up.set(0, 0, 1); cam.position.set(-0.8, -1, 0.75); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
-    for (let { key, parts, zone, pulleys = [], winches = [], ropes = [] } of todo) {
+    for (let { key, parts, zone, pulleys = [], winches = [], ropes = [], doc } of todo) {
       const g = new THREE.Group();
       for (const p of parts) {
         const m = view.partMesh(p);
@@ -30,6 +31,7 @@ export function pictures(view, sets, w = 240, h = 160) {
       }
       for (const [list, kind] of [[pulleys, 'pulley'], [winches, 'winch']]) for (const it of list) { const m = view.wheelMesh({ id: -1, r: it.r }, kind); view.placeWheel(m, it); g.add(m); }
       for (const pts of ropes) g.add(view.ropeMesh(pts, 1.1, new THREE.MeshStandardMaterial({ color: '#e0531f', roughness: 0.7 })));
+      if (doc) drawRods(doc, g);
       const all = docBounds({ parts, pulleys, winches });
       // a line to reach is as wide as you like: here only the bit above the thing to lift
       if (zone?.line) zone = { min: [all.min[0] - 14, all.min[1] - 14, zone.min[2]], max: [all.max[0] + 14, all.max[1] + 14, zone.max[2]] };

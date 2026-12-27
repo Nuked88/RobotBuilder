@@ -7,12 +7,13 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import {
   P, BEAM_W, HOLE_R, FLOOR, LAYER, pinMembers, mountOf, anchorPos, BEAM_COLORS, GUIDE_R, GUIDE_OFF, isBeam, isBlock, isServo,
-  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, rampCorners, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
+  fam, NVEC, toWorld, toFam, famQuat, partPose, docBounds, shaftMembers, servoSpec, servoLocalBox, wheelAxis, rampCorners, gearPhases, rimSize, isRod, footOf, RODS, SERVO_MODELS, SERVO_GAP, wheelWorld, stuckPairs,
 } from './model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { SUN, Finish, mirror, uni, HANDY } from './look.js';
 import { softBox, soft, box, rod, once, moved, Solid, canvas, texture, relief } from './shapes.js';
+import { Rod } from './rods.js';
 import { Cord, CORD_R, ease, coil, reelOn, lengthOf, setThin } from './cord.js';
 
 // [finishing passes, share of the screen's sharpness, size of the shadow map]
@@ -390,6 +391,28 @@ export class View {
     return { g, mat };
   }
 
+  // A gear n cells wide, 8n teeth, its axle along y before it is turned.
+  gearGeometry(n) {
+    return once(`gear ${n}`, () => {
+      const T = 8 * n, r = (n * P) / 2, p = (Math.PI * 2) / T, w = 6.6, out = r + 0.85, foot = r - 1.05, bevel = 0.3, pts = [];
+      for (let i = 0; i < T; i++) for (const [a, q] of [[-0.3, foot], [-0.13, out], [0.13, out], [0.3, foot]]) pts.push(new THREE.Vector2(Math.cos((i + a) * p) * q, Math.sin((i + a) * p) * q));
+      const shape = new THREE.Shape(pts), hole = (x, y, q) => shape.holes.push(new THREE.Path().absarc(x, y, q, 0, Math.PI * 2, true));
+      hole(0, 0, 2.6);
+      const far = n / 2 - 1;
+      for (let i = 1; i <= far; i++) for (const [x, y] of [[i, 0], [-i, 0], [0, i], [0, -i]]) hole(x * P, y * P, HOLE_R);
+      if (far > 1) for (let k = 0; k < 4; k++) { const a = Math.PI / 4 + (k * Math.PI) / 2, at = r * 0.55; hole(Math.cos(a) * at, Math.sin(a) * at, r * 0.2); }
+      const g = new THREE.ExtrudeGeometry(shape, { depth: w - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: 14 }).translate(0, 0, -w / 2 + bevel).rotateX(Math.PI / 2);
+      return g;
+    });
+  }
+  gearMeshes(n, k, color, phase = 0) {
+    const g = new THREE.Group(), turn = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.45 });
+    turn.add(new THREE.Mesh(this.gearGeometry(n), mat), new THREE.Mesh(once('gear hub', () => new THREE.CylinderGeometry(3.6, 3.6, 7.4, 24)), new THREE.MeshStandardMaterial({ color: '#cfd4db', roughness: 0.28, metalness: 0.85 })));
+    turn.rotation.y = -phase; g.add(turn);
+    if (k === 0) g.rotation.z = Math.PI / 2; else if (k === 2) g.rotation.x = Math.PI / 2;
+    return { g, mat };
+  }
+
   // A slope, in the frame of its block. Same six corners as in the physics.
   rampGeometry(p) {
     this.rampGeo ||= new Map();
@@ -550,7 +573,7 @@ export class View {
       mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: { heavy: 0.38, ball: 0.3, skittle: 0.22 }[p.toy] ?? 0.72, metalness: p.toy === 'heavy' ? 0.75 : 0, ...this.toySkin(p.toy, p.s[0]) });
       g.add(new Solid(this.toyGeometry(p.toy, p.s[0]), mat));
     } else if (p.wheel) {
-      const m = this.rimMeshes(Math.max(...p.s), wheelAxis(p), p.color);
+      const m = p.gear ? this.gearMeshes(rimSize(p), wheelAxis(p), p.color, this.phases?.get(p.id)) : this.rimMeshes(rimSize(p), wheelAxis(p), p.color);
       mat = m.mat; m.g.position.set(...p.s.map((v) => ((v - 1) * P) / 2));
       g.add(m.g);
     } else if (p.magnet) {
@@ -589,6 +612,7 @@ export class View {
     for (const o of this.objects.values()) o.group.removeFromParent();
     this.objects.clear();
     const horns = [];
+    this.phases = gearPhases(doc);
     for (const p of doc.parts) {
       const { g, mat, horn, halo } = this.partMesh(p);
       if (horn) horns.push([p, horn]);
@@ -781,36 +805,50 @@ export class View {
     this.attach(g, carrier, wheelWorld(item));
     return { group: g, mat: g.userData.mat };
   }
+  // The turning part of a pulley of radius r (where the string runs), its axle along y.
+  pulleyGeometry(r) {
+    const h = 2, R = r - 0.1, deep = r - CORD_R - 0.1, inner = r >= 10 ? r * 0.74 : r >= 6 ? r * 0.66 : HOLE_R + 0.7, hub = HOLE_R + 0.8;
+    const face = (k, at, hr) => { const s = new THREE.Shape().absarc(0, 0, inner + 0.1, 0, Math.PI * 2); for (let i = 0; i < k; i++) { const a = (i / k) * Math.PI * 2; s.holes.push(new THREE.Path().absarc(Math.cos(a) * at, Math.sin(a) * at, hr, 0, Math.PI * 2, true)); } return s; };
+    return {
+      rim: once(`pulley rim ${r}`, () => {
+        const line = [[inner, -h], [R - 0.4, -h], [R, -h + 0.4], [R, -h + 1.1], [deep, -CORD_R], [deep, CORD_R], [R, h - 1.1], [R, h - 0.4], [R - 0.4, h], [inner, h], [inner, -h]].map(([x, y]) => new THREE.Vector2(x, y));
+        const ring = mergeGeometries(line.slice(1).map((p, i) => new THREE.LatheGeometry([line[i], p], 48))); // edges stay sharp, the round is smooth
+        if (r >= 10) return ring;
+        // too small for holes: three dimples show it turning
+        return mergeGeometries([ring, ...[0, 1, 2].map((i) => new THREE.CylinderGeometry(0.42, 0.42, 2 * h + 0.5, 10).translate((inner + R) / 2, 0, 0).rotateY((i / 3) * Math.PI * 2))]);
+      }),
+      web: once(`pulley web ${r}`, () => new THREE.ExtrudeGeometry(r >= 10 ? face(r >= 16 ? 6 : 5, (inner + hub) / 2, (inner - hub) * 0.36) : face(0), { depth: h * 1.1, bevelEnabled: false, curveSegments: 24 }).translate(0, 0, -h * 0.55).rotateX(Math.PI / 2)),
+      hub: once('pulley hub', () => new THREE.CylinderGeometry(hub, hub, 2 * h + 0.8, 24)),
+    };
+  }
   wheelMesh(item, kind) {
     const g = new THREE.Group();
     const r = item.r;
     const w = BEAM_W - 0.8;
     if (kind === 'pulley') {
-      // see-through, so the strings wrapped round it stay visible; a solid rim keeps its shape readable
-      const mat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.35, transparent: true, opacity: 0.5, depthWrite: false });
-      const core = new THREE.Mesh(rod(r, r, w * 0.5, 32), mat);
-      const rim = new THREE.Mesh(once(`ring ${r}`, () => new THREE.TorusGeometry(r + 1.2, 0.45, 8, 40)), new THREE.MeshStandardMaterial({ color: 0xb4bbc5, roughness: 0.3, metalness: 0.85 }));
-      rim.rotation.x = Math.PI / 2;
+      // a grooved wheel on a bearing, held by a bolt: the groove is shallow, so a string in it stands out
+      // and is seen from the side too, and what is on its face shows it turning
+      const q = this.pulleyGeometry(r), std = (color, roughness, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      const mat = std('#eef1f5', 0.26), steel = std('#aab2bd', 0.25, 0.9), dark = std('#59616d', 0.5), spin = new THREE.Group();
+      const rim = new THREE.Mesh(q.rim, mat);
       rim.userData.keep = true;
-      g.add(rim);
-      const fl1 = new THREE.Mesh(rod(r + 1.2, r + 1.2, w * 0.25, 32), mat);
-      const fl2 = fl1.clone();
-      fl1.position.y = w * 0.375; fl2.position.y = -w * 0.375;
-      const axle = new THREE.Mesh(rod(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER, 16), new THREE.MeshStandardMaterial({ color: 0xaab1bb, roughness: 0.28, metalness: 0.9 }));
-      axle.position.y = LAYER / 2;
-      core.castShadow = false;
-      g.add(core, fl1, fl2, axle);
-      g.userData.mat = mat;
+      q.web.userData.hit ||= new THREE.CylinderGeometry(r + 1.2, r + 1.2, w, 32); // aimed at as a whole disc, holes and groove included
+      spin.add(rim, new Solid(q.web, dark), new THREE.Mesh(q.hub, steel));
+      const axle = new THREE.Mesh(rod(HOLE_R * 0.9, HOLE_R * 0.9, w + LAYER - 1, 16), steel), bolt = new THREE.Mesh(rod(1.9, 1.9, 1.2, 6), std('#ff9f1c', 0.4));
+      axle.position.y = LAYER / 2; bolt.position.y = -w / 2 - 0.2;
+      g.add(spin, axle, bolt);
+      g.userData.mat = mat; g.userData.spin = spin;
     } else {
       const mat = new THREE.MeshStandardMaterial({ color: 0x30343b, roughness: 0.5 });
-      const drum = new THREE.Mesh(rod(r, r, w, 32), mat);
+      const drum = new THREE.Mesh(rod(r, r, w, 32), mat), spin = new THREE.Group();
       const cap = new THREE.Mesh(rod(r * 0.55, r * 0.55, w + 0.4, 6), new THREE.MeshStandardMaterial({ color: 0xff9f1c, roughness: 0.4 }));
+      spin.add(drum, cap); g.userData.spin = spin;
       const box = new Solid(soft(r * 2.6, LAYER - 1, r * 2.6, 0.7), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.45 }));
       box.position.y = LAYER;
-      g.add(drum, cap, box);
+      g.add(spin, box);
       g.userData.mat = mat;
     }
-    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData = { id: item.id, kind }; } });
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData = { ...o.userData, id: item.id, kind }; } });
     return g;
   }
 
@@ -861,14 +899,45 @@ export class View {
       xray.visible = !this.schema;
       xray.material.linewidth = Math.max(1.5, style.width * 0.6);
       line.userData.pts = pts;
+      if (isRod(s)) { this.dressRod(s, line, pts, sim); continue; }
+      line.userData.rod?.remove(); line.userData.rod = null;
       this.updateMarks(s, line, pts, style.color, T, sim);
+      this.turnPulleys(s, line, pts, sim);
       line.visible = this.muted !== s.id;
       const cord = this.fp && !this.schema;
       if (!line.visible || cord) for (const o of [xray, ...['marks', 'arrow', 'dots', 'slide'].map((k) => line.userData[k])]) if (o) o.visible = false;
       if (cord) { this.dressCord(s, line, pts, T, sim); line.visible = false; }
       else if (line.userData.cord) line.userData.cord.visible = false;
     }
-    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.geometry.dispose(); l.userData.cord?.remove(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+    for (const [id, l] of this.stringLines) if (!seen.has(id)) { l.removeFromParent(); l.geometry.dispose(); l.userData.cord?.remove(); l.userData.rod?.remove(); l.userData.xray.removeFromParent(); l.userData.marks?.removeFromParent(); l.userData.arrow?.removeFromParent(); l.userData.dots?.removeFromParent(); l.userData.slide?.removeFromParent(); l.geometry.dispose(); this.stringLines.delete(id); }
+  }
+
+  // A spring or a piston: a solid thing, bolted at both ends. The line is only what you aim at, and what
+  // the drawing of the strings alone shows.
+  dressRod(s, line, pts, sim) {
+    const ud = line.userData, L = lengthOf(pts);
+    if (ud.rod?.kind !== s.kind) { ud.rod?.remove(); ud.rod = new Rod(this.overlay, s.kind); }
+    ud.cord?.remove(); ud.cord = null;
+    for (const k of ['marks', 'arrow', 'dots', 'slide']) if (ud[k]) ud[k].visible = false;
+    if (!sim || !ud.whole) ud.whole = L;
+    line.visible = this.schema && this.muted !== s.id; ud.xray.visible = false;
+    ud.rod.visible = !this.schema && this.muted !== s.id;
+    if (ud.rod.visible) { ud.rod.lay(pts[0], pts[pts.length - 1], ud.whole, s.anchors.map((a) => this.footAt(footOf(this.doc, a)))); ud.rod.glow(this.selectedId === s.id || this.hoverString === s.id); }
+  }
+  footAt(f) {
+    if (!f?.part) return f?.at;
+    const o = this.objects.get(f.part)?.group;
+    if (!o) return null;
+    o.updateMatrixWorld();
+    return o.localToWorld(new THREE.Vector3(...f.at)).toArray();
+  }
+  // The one you are about to place; `loose` while its other end only follows you.
+  showRod(kind, pts, feet, loose = false) {
+    this.showRoute(null);
+    const r = this.rodDraft?.kind === kind ? this.rodDraft : (this.rodDraft?.remove(), this.rodDraft = new Rod(this.overlay, kind, new THREE.MeshStandardMaterial({ color: RODS[kind].color, roughness: 0.4, transparent: true, depthWrite: false })));
+    r.main.opacity = loose ? 0.4 : 0.75;
+    r.visible = pts?.length > 1;
+    if (r.visible) r.lay(pts[0], pts[pts.length - 1], lengthOf(pts), feet.map((f) => this.footAt(f)));
   }
 
   // In the world a string is a cord (cord.js): wound on the drum of its winch, round where it bends,
@@ -922,6 +991,7 @@ export class View {
   // The way a string is about to run, before you click: `pts` in mm, drawn like a real one. With
   // `loose` its last stretch is only following you. null takes it away.
   showRoute(pts, color, loose = false) {
+    if (this.rodDraft) this.rodDraft.visible = false;
     const make = () => [[3.8, 1, true], [2.2, 0.55, false]].map(([linewidth, opacity, depthTest]) => {
       const l = new Line2(new LineGeometry(), new LineMaterial({ linewidth, worldUnits: false, dashSize: 3, gapSize: 2.5, transparent: true, opacity, depthTest, depthWrite: false }));
       l.material.resolution.set(this.size.w, this.size.h);
@@ -1021,6 +1091,31 @@ export class View {
     const len = 6 + Math.min(1, T / (s.fmaxRef || 10)) * 26;
     arrow.setLength(len, 4.5, 3.2);
     arrow.setColor(color);
+  }
+
+  // A pulley turns as its string runs over it, the drum of a winch as it reels in.
+  turnPulleys(s, line, pts, sim) {
+    const ud = line.userData, tip = s.anchors[s.anchors.length - 1], drum = [s.anchors[0], tip].find((a) => a?.t === 'winch');
+    if (!sim) { ud.ran = null; for (const a of s.anchors) if (a.id !== undefined) { const g = this.objects.get(a.id)?.group.userData.spin; if (g) g.rotation.y = 0; } return; }
+    if (!drum && !pts.over?.length) { ud.ran = null; return; }
+    const acc = [0], back = drum === s.anchors[0]; // measured from an end that is tied, where nothing slides
+    for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
+    const total = acc[acc.length - 1], now = new Map(), v = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Quaternion();
+    const roll = (id, at, i, run) => { // `run` mm of string have gone by, forwards along the path
+      const o = this.objects.get(id)?.group, spin = o?.userData.spin;
+      if (!spin) return;
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], r = Math.max(2, this.doc.pulleys.find((w) => w.id === id)?.r || 8);
+      o.getWorldPosition(c); n.set(0, 1, 0).applyQuaternion(o.getWorldQuaternion(q));
+      const side = v.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).cross(c.sub(new THREE.Vector3(...at))).dot(n);
+      spin.rotation.y += (Math.sign(side) * run) / r;
+    };
+    (pts.over || []).forEach((id, j) => {
+      const i = pts.wraps[j], u = back ? total - acc[i] : acc[i], was = ud.ran?.at.get(id);
+      now.set(id, u);
+      if (was !== undefined && Math.abs(u - was) < 25) roll(id, pts[i], i, back ? u - was : was - u);
+    });
+    if (drum && ud.ran && Math.abs(total - ud.ran.total) < 25) { const g = this.objects.get(drum.id)?.group.userData.spin; if (g) g.rotation.y += ((ud.ran.total - total) / (this.doc.winches.find((w) => w.id === drum.id)?.r || 8)) * (s.wind === -1 ? 1 : -1); }
+    ud.ran = { at: now, total };
   }
 
   // Strings tied at both ends (the coupling cords) slide over their pulleys as the joints turn.
@@ -1218,6 +1313,10 @@ export class View {
         const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3(), front = hits[0]?.object.userData.id;
         const own = deep && front !== undefined && this.doc.strings.find((s) => s.id === id)?.anchors;
         const hide = !own ? 1.5 : own.some((x) => x.id === front) ? 9 : own.some((x) => x.t === 'guide' && x.part === front) ? 4 : 1.5; // inside an eyelet the ring is in front
+        if (this.ends && pts.length > 1) for (const e of [pts[0], pts[pts.length - 1]]) { // its two ends are easier to catch
+          a.set(...e); const dist = a.distanceTo(rc.ray.origin), d2 = rc.ray.distanceSqToPoint(a) * 0.3;
+          if (d2 < 1.6 ** 2 + (dist * 0.006) ** 2 && dist < (hits[0]?.distance ?? Infinity) + 6 && (!best || d2 < best.d)) best = { d: d2, id, point: a.clone() };
+        }
         for (let i = 0; i + 1 < pts.length; i++) {
           const d2 = rc.ray.distanceSqToSegment(a.set(...pts[i]), b.set(...pts[i + 1]), q);
           const dist = q.distanceTo(rc.ray.origin);

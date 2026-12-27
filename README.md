@@ -2,7 +2,7 @@
 
 Un banco di lavoro 3D "stile Lego Technic" per progettare meccanismi con fili e pulegge (per esempio mani robotiche a tendini) e vederli muovere con una vera simulazione fisica.
 
-Si costruisce come coi mattoncini: clicchi una faccia e il pezzo ci si appoggia sopra, in qualsiasi direzione. Tutto sta su un reticolo di fori con passo di 8 mm: blocchi, travi forate, perni lisci (cerniera), perni a croce (bloccati), servo standard, pulegge, fili, elastici e verricelli. La fisica è [MuJoCo](https://mujoco.org) compilato in WebAssembly (`@mujoco/mujoco`, binding ufficiali DeepMind): l'editor genera un modello MJCF e lo simula direttamente nel browser.
+Si costruisce come coi mattoncini: clicchi una faccia e il pezzo ci si appoggia sopra, in qualsiasi direzione. Tutto sta su un reticolo di fori con passo di 8 mm: blocchi, travi forate, perni lisci (cerniera), perni a croce (bloccati), servo standard, ruote, ingranaggi, pulegge, fili, elastici, molle, pistoni e verricelli. La fisica è [MuJoCo](https://mujoco.org) compilato in WebAssembly (`@mujoco/mujoco`, binding ufficiali DeepMind): l'editor genera un modello MJCF e lo simula direttamente nel browser.
 
 ## Il mondo
 
@@ -12,7 +12,7 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 |---|---|
 | W A S D, mouse | Cammina e guardati attorno (due volte W: corri) |
 | Spazio, Shift | Salta, cammina piano. Due volte Spazio: vola, poi Spazio sale e Shift scende |
-| Tasto sinistro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco, tiri una trave o ingrandisci una ruota |
+| Tasto sinistro | Posa quello che hai in mano. Tenendolo premuto allunghi un blocco, tiri una trave o ingrandisci una ruota, un ingranaggio o una puleggia |
 | Tasto destro | Toglie un quadretto di un blocco, o il pezzo che guardi (Shift: il blocco intero) |
 | Tasto centrale | Prende in mano il pezzo che guardi |
 | Rotella, 1-9 | Sceglie cosa tenere in mano. **E** apre tutti i pezzi, i colori e i gruppi pronti |
@@ -30,12 +30,15 @@ La pagina si apre dentro un mondo 3D in prima persona: ci cammini, ci voli e cos
 | F mentre tiri un filo | Finisce il filo |
 | Trascinare con il Filo | Tieni premuto su un punto e rilascia su un altro. Su una fila di anellini li infila tutti |
 | Mano (0) su un filo | Il sinistro prende il punto più vicino, o ne crea uno nuovo lì, e un altro clic lo lega dove guardi. Il destro lo toglie, R passa dall'altra parte di una puleggia |
+| Mano (0) su un capo del filo | Il sinistro lo sposta: se guardi una puleggia ci gira attorno e resta in mano. Il destro (o T con il capo in mano) lo allunga, un punto a ogni clic, e F finisce |
 | P | Prova la macchina, e di nuovo P per tornare a costruire |
 | C, H, M, Esc | Torna al modello, mostra i primi passi, suoni, menu |
 
 Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo partono da qualsiasi faccia, anche dal fianco di una trave. Tutto si attacca a quello che tocca: con un perno dove due fori combaciano, con la colla (il bordo verde) in tutti gli altri casi. Per far girare un pezzo si clicca il suo foro con il **Perno liscio**. Mentre tieni un pezzo, sotto al mirino leggi a cosa si attaccherà, e se il posto è occupato si sposta da solo in quello libero più vicino. In basso compaiono solo i tasti che servono in quel momento. Guardando un pezzo che nulla tiene a terra compare "non attaccato, cadrà". I progetti fatti quando c'era la parete si aprono con un sostegno di blocchi al suo posto.
 
 **Fili.** Con il Filo clicchi i punti in ordine e finisci con F, o cambiando attrezzo. Quando guardi una trave i suoi anellini si illuminano, e prendi quello che guardi da qualsiasi lato. Per infilarne una fila bastano il primo e l'ultimo, con due clic o trascinando da uno all'altro: il filo passa in tutti quelli in mezzo, e un clic destro toglie l'intera fila. Prima di ogni clic vedi il percorso che farà davvero, archi sulle pulegge compresi, e attorno a una puleggia si dispone da solo dal lato in cui si appoggia (non sui giunti, dove il lato decide il verso in cui piegano). Se trova un blocco in mezzo ci gira attorno, e se proprio non può c'è scritto. Con un punto solo il filo ti aspetta finché non riprendi l'attrezzo. Nelle impostazioni (F) i numeri si trascinano col mouse e il destro li toglie.
+
+Un filo già teso si riprende da un capo. Con la mano il sinistro lo stacca e lo porta altrove: passando su una puleggia ci gira attorno e il capo resta in mano, finché non lo leghi. Il destro lo allunga invece da dove finisce, con tutti i punti che vuoi, e lo stesso fa T mentre lo guardi con il Filo in mano. L'intera modifica è un solo passo per Z. Si lega anche a palle, birilli e servo, e con "Filo in più" nelle impostazioni resta lento di quanti millimetri vuoi.
 
 ### La prova
 
@@ -55,6 +58,12 @@ Si costruisce ovunque sul prato, senza pareti né basi forate. Travi e servo par
 
 **Ruote.** Ce ne sono cinque misure, da 24 a 88 mm. Tenendo premuto mentre ne posi una la ingrandisci guardando in su o di lato, la rimpicciolisci guardando in giù, e la misura resta nella barra per le prossime. Sul prato R la gira e T la sdraia. Su un albero o un foro la direzione la decide lui, quindi lì R e T girano il motore o il pezzo che la porta. Sull'albero di un motore girano con lui, su un foro girano libere. Quando ne monti una la macchina si alza da sola quanto serve per poggiarci sopra.
 
+**Pulegge.** Da 8 a 48 mm: tieni premuto mentre ne posi una per cambiare misura. In prova girano col filo che ci passa, e così il tamburo del verricello.
+
+**Ingranaggi.** Quattro misure, da 16 a 64 denti. Accanto a un altro ingranaggio prendono da soli la misura che ingrana. Due che si toccano girano al contrario, nel rapporto dei loro denti: un piccolo che ne muove uno grande lo fa girare più piano e con più forza. Quelli sullo stesso perno girano insieme, e la guida con W A S D tiene conto di tutto il treno.
+
+**Molle e pistoni.** Si montano con due clic, tra due punti qualsiasi. La molla vuole restare lunga com'era: spinge se la schiacci, tira se la allunghi, e nelle impostazioni scegli quanto è dura. Il pistone ha due tasti: si allunga fino a 1,6 volte e si accorcia di un terzo. Attraversano gli altri pezzi, contano solo i due capi.
+
 **I fili toccano le cose.** In prova un filo teso si piega sugli spigoli, spinge quello che incontra e, se la forza basta, lo sposta o lo butta giù: lega una cassa a un paletto, trascinala attorno a dei birilli e il filo li falcia. Un filo molle cade, si piega come una corda, si appoggia e non spinge niente. Si spegne filo per filo nelle impostazioni (F), con "Tocca le cose che incontra". I fili non si toccano tra loro, e attraversano una trave solo passando da un suo foro.
 
 **Verricelli.** Avvolgono il filo finché c'è qualcosa da tirare e si fermano da soli a fine corsa. Su un carico sciolto, come una cassa appesa, tirano con poco più del suo peso, così non lo sbattono contro la puleggia. Un meccanismo, come un dito, ha invece tutta la forza.
@@ -69,7 +78,7 @@ K salva la macchina che guardi (o la più vicina) in **Il mio garage**, in cima 
 
 ### Costruisci con me
 
-Dal menu (Esc): una macchinina da guidare, una gru a filo, una gru con la calamita, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
+Dal menu (Esc): una macchinina da guidare, una gru a filo, un camion ribaltabile, una gru con la calamita, una catapulta e un braccio robot, da montare un pezzo alla volta. Il prossimo pezzo è una sagoma azzurra nel punto in cui va, con quello giusto già in mano; una freccia la indica se è fuori dallo schermo. Z annulla, H chiude la guida. La prima volta è il pulsante verde del menu a portarti lì.
 
 ### Sfide
 
@@ -99,7 +108,7 @@ Ogni modifica resta subito nel browser e va al server appena possibile: se la re
 | Perno | P, 4 | Unisce il pezzo cliccato con quello dietro. Clic su un perno esistente per cambiarne il tipo |
 | Servo | M, 5 | Scegli il modello e clicca un foro: il corpo si appoggia lì, l'albero esce verso di te. Quello che metti sull'albero gira con lui |
 | Puleggia | U, 6 | Rinvio su cui il filo si avvolge |
-| Filo | F, 7 | Clic in sequenza su fori, anellini e pulegge (dal lato in cui deve passare). Se parte da un verricello è motorizzato |
+| Filo | F, 7 | Clic in sequenza su fori, anellini e pulegge (dal lato in cui deve passare). Se parte da un verricello è motorizzato. Nella barra in alto diventa elastico, molla o pistone |
 | Verricello | W, 8 | Motore che tira un filo, comandato da uno slider. Può montare uno dei servo standard |
 | Gomma | X, 9 | Toglie quello che clicchi |
 
@@ -167,4 +176,4 @@ npm run build      # build statica in dist/
 npm run artifact   # build per la pagina claude.ai (artifact/)
 ```
 
-Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/rope.js` e `src/strands.js` (il corpo dei fili: dove si piegano e cosa spingono), `src/cord.js` (la corda che si vede), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti: `keep` nel browser, `push` sul server, `createSaver` riprova), `src/touch.js` (comandi a tocco), `src/pictures.js` (foto dei progetti).
+Struttura: `src/model.js` (documento, reticolo, libreria dei pezzi), `src/mjcf.js` (documento → MJCF), `src/physics.js` (MuJoCo WASM), `src/rope.js` e `src/strands.js` (il corpo dei fili: dove si piegano e cosa spingono), `src/cord.js` (la corda che si vede), `src/rods.js` (molle e pistoni), `src/scene.js` (three.js), `src/app.js` (attrezzi e interfaccia), `src/storage.js` (salvataggio progetti: `keep` nel browser, `push` sul server, `createSaver` riprova), `src/touch.js` (comandi a tocco), `src/pictures.js` (foto dei progetti).

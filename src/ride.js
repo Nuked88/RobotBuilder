@@ -1,11 +1,25 @@
 // Driving: what each wheel motor has to do so that the machine goes where you want. Nobody should
 // have to know which motor turns which way: it is worked out from how they are mounted.
-import { isSpin, shaftMembers, fam, NVEC, partPose, qMul, qInv, qRot, vcross, vdot, vscale, vsub } from './model.js';
+import { isSpin, shaftMembers, pinMembers, meshes, fam, NVEC, partPose, qMul, qInv, qRot, vcross, vdot, vscale, vsub } from './model.js';
 
 const UP = [0, 0, 1];
 const flat = (v) => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l, 0]; };
 // How a piece has turned since the test began.
 const turned = (part, pose) => qMul(pose.quat, qInv(partPose(part).quat));
+
+// Which way round the wheels of a motor go: 1 with it, -1 against it, as each pair of gears between them
+// turns the motion about. 0 if there are gears but no wheel at the end of them.
+function through(doc, m) {
+  const start = shaftMembers(doc, m), pairs = meshes(doc), axles = doc.pins.filter((p) => p.type !== 'weld').map((p) => pinMembers(doc, p).map((q) => q.part).filter((p) => p?.wheel)), seen = new Map(start.map((p) => [p, 1])), queue = [...start];
+  if (!start.some((p) => p.gear)) return 1;
+  while (queue.length) {
+    const p = queue.shift(), s = seen.get(p);
+    if (p.wheel && !p.gear) return s;
+    const next = [...axles.filter((l) => l.includes(p)).flat().map((q) => [q, s]), ...pairs.filter((l) => l.includes(p)).map(([a, b]) => [a === p ? b : a, -s])];
+    for (const [q, v] of next) if (!seen.has(q)) { seen.set(q, v); queue.push(q); }
+  }
+  return 0;
+}
 
 // The wheel motors of a machine and which way each one pushes. `look` is where the driver faces:
 // that way is forward. ids: the pieces of the machine. Null if nothing on it can roll.
@@ -14,8 +28,9 @@ export function steering(doc, pose, look, ids = null) {
   for (const m of doc.parts) {
     if (!isSpin(m) || (ids && !ids.has(m.id)) || !shaftMembers(doc, m).length) continue;
     const q = pose(m.id), axis = qRot(turned(m, q), vscale(NVEC[fam(m)], -(m.dir || 1)));
-    if (Math.abs(axis[2]) > 0.7) continue; // lying on its side: it does not roll
-    list.push({ id: m.id, roll: flat(vcross(axis, UP)), at: q.pos });
+    const s = through(doc, m);
+    if (Math.abs(axis[2]) > 0.7 || !s) continue; // lying on its side, or with no wheel to turn: it does not roll
+    list.push({ id: m.id, roll: flat(vcross(vscale(axis, s), UP)), at: q.pos });
   }
   if (!list.length) return null;
   const line = list.reduce((a, b) => (Math.abs(vdot(b.roll, look)) > Math.abs(vdot(a.roll, look)) + 0.05 ? b : a)).roll;

@@ -63,24 +63,28 @@ for (const c of CHALLENGES) {
 
 // The machines of "Costruisci con me" do what their last steps ask for, with the keys a player has.
 for (const plan of PLANS) {
-  const { doc, ids: all } = planDoc(plan), ids = all.filter((id) => doc.parts.some((p) => p.id === id)), reel = doc.winches[0]?.id;
+  const { doc, ids: all } = planDoc(plan), ids = all.filter((id) => doc.parts.some((p) => p.id === id)), reel = doc.winches[0]?.id, piston = doc.strings.find((s) => s.kind === 'piston')?.id;
   const sim = new Sim(doc), servos = doc.parts.filter((p) => p.type === 'servo' && p.model !== 'N20'), magnet = doc.parts.find((p) => p.magnet)?.id, start = new Map(doc.parts.map((p) => [p.id, sim.bodyPose(p.id).pos])), gone = (id) => Math.hypot(...sim.bodyPose(id).pos.map((v, k) => v - start.get(id)[k])) * 1000;
   let to = 0, lift = 0, dropped = false, wound = 0, high = 0, most = 0;
   const crate = doc.parts.find((p) => p.toy === 'crate')?.id;
   for (const m of servos) sim.pace[m.id] = (plan.id === 'catapulta' ? 620 : 130) * 1.1 * Math.PI / 180;
   if (reel) sim.pace[reel] = 45 * 1.1 / 1000;
-  for (let t = 0; t < (reel ? 9 : magnet ? 6 : 4); t += 0.02) {
+  if (piston) sim.pace[piston] = 45 * 1.1 / 1000;
+  let tip = 0;
+  for (let t = 0; t < (reel ? 9 : magnet ? 6 : piston ? 5 : 4); t += 0.02) {
     // with a winch: the crate goes up as far as it can, round with the crane, and down
     if (reel) { const up = t > 0.4 && t < 3, now = wound; wound = up ? Math.max(wound, Math.min(wound + 0.9, sim.reach(reel) + 0.9)) : t > 6 ? Math.max(0, wound - 0.9) : wound; if (up && wound === now) most = t; high = Math.max(high, sim.bodyPose(crate).pos[2] * 1000 - 8); }
     const held = magnet && sim.holding(magnet).length, near = magnet && gone(ids[0]) > 132; // the crane drives up to the crate, catches it, lifts it, lets go
     if (magnet ? held : sim.time > (reel ? 3 : 0.4)) to = Math.min(magnet ? 60 : 90, to + (plan.id === 'catapulta' ? 620 : 130) * 0.02);
     const st = steering(doc, (id) => sim.bodyPose(id), [0, 1, 0]);
-    sim.setControls({ servo: { ...Object.fromEntries(servos.map((m) => [m.id, to])), ...Object.fromEntries(st ? mix(st, near ? 0 : 1, 0).map((q) => [q.id, q.v]) : []) }, magnet: { [magnet]: near && t < 4.5 }, winch: { [reel]: wound } });
+    sim.setControls({ servo: { ...Object.fromEntries(servos.map((m) => [m.id, to])), ...Object.fromEntries(st ? mix(st, near || (piston && t > 1.2) ? 0 : 1, 0).map((q) => [q.id, q.v]) : []) }, magnet: { [magnet]: near && t < 4.5 }, winch: { [reel]: wound }, piston: { [piston]: piston && t > 2 ? Math.min(sim.lengths[piston] * 600, (t - 2) * 45) : 0 } }); // a tipper drives off, stops, tips
     sim.step(0.02);
+    if (piston) tip = Math.max(tip, sim.tendonLength(piston) / sim.lengths[piston]);
     if (held) lift = Math.max(lift, sim.bodyPose(crate).pos[2] * 1000 - 8); else if (lift) dropped = true;
   }
-  const base = gone(ids[0]), far = Math.max(...ids.map(gone)), ok = { auto: base > 260, catapulta: ids[5] && gone(ids[5]) > 90 && base < 2, braccio: far > 40 && base < 2, filo: high > 60 && most > 0 && far > 90 && base < 2 && sim.bodyPose(crate).pos[2] < 0.0095 && !sim.snaps.size, gru: lift > 22 && dropped }[plan.id];
+  const base = gone(ids[0]), far = Math.max(...ids.map(gone)), ok = { auto: base > 260, camion: base > 60 && tip > 1.5 && sim.bodyPose(crate)?.pos[2] * 1000 < 20, catapulta: ids[5] && gone(ids[5]) > 90 && base < 2, braccio: far > 40 && base < 2, filo: high > 60 && most > 0 && far > 90 && base < 2 && sim.bodyPose(crate).pos[2] < 0.0095 && !sim.snaps.size, gru: lift > 22 && dropped }[plan.id];
   if (reel) console.log(`  il verricello ha alzato la cassa di ${high.toFixed(0)} mm, si è fermato da solo e l'ha posata a ${far.toFixed(0)} mm`);
+  if (piston) console.log(`  il pistone si è allungato di ${tip.toFixed(2)} volte e la cassa è a ${(sim.bodyPose(crate).pos[2] * 1000).toFixed(0)} mm da terra`);
   if (magnet) console.log(`  la calamita ha alzato la cassa di ${lift.toFixed(0)} mm e ${dropped ? 'l\'ha lasciata' : 'NON l\'ha lasciata'}`);
   console.log(`guida ${plan.id}: base spostata di ${base.toFixed(1)} mm, pezzo arrivato più lontano ${far.toFixed(0)} mm ${ok ? '' : '<-- NON VA'} ${sim.warnings.map((w) => w.text).join(' ')}`);
   if (!ok) process.exitCode = 1;

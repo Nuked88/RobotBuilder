@@ -117,7 +117,7 @@ export function challengeDoc(c) {
 export function attempt(c, doc) {
   const of = (role) => doc.parts.find((p) => p.role === role), mid = (p) => p.s.map((n) => ((n - 1) * P) / 2);
   const start = new Map();
-  const wheels = doc.parts.filter((p) => p.wheel), middle = (p, q) => vadd(q.pos.map((v) => v * 1000), qRot(q.quat, mid(p))), memo = {};
+  const wheels = doc.parts.filter((p) => p.wheel && !p.gear), middle = (p, q) => vadd(q.pos.map((v) => v * 1000), qRot(q.quat, mid(p))), memo = {};
   let since = null, won = null, best = 0, off = c.moving ? null : 0, first = null; // off: when the clock starts
   const cast = doc.parts.filter((p) => p.role);
   for (const p of doc.parts) if (p.role) start.set(p.role, vadd(partPose(p).pos, mid(p)));

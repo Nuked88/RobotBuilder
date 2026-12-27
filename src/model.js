@@ -24,7 +24,11 @@ export const GUIDE_OFF = BEAM_W / 2 + GUIDE_R - 0.2; // eyelet centre from the b
 
 export const PIN_TYPES = ['hinge', 'weld', 'servo'];
 export const PIN_LABEL = { hinge: 'Perno liscio', weld: 'Perno a croce', servo: 'Perno motore' };
-export const STRING_LABEL = { string: 'Filo', elastic: 'Elastico' };
+export const STRING_LABEL = { string: 'Filo', elastic: 'Elastico', spring: 'Molla', piston: 'Pistone' };
+// Two kinds of string are not strings at all: they run straight between two points, and push as well as pull.
+// A piston goes from `min` to `max` times the length it was built with.
+export const RODS = { spring: { color: '#d8342c', stiffness: 150 }, piston: { color: '#f2b51c', force: 12, min: 0.65, max: 1.6, speed: 300 } };
+export const isRod = (s) => !!RODS[s?.kind ?? s];
 export const BEAM_COLORS = ['#d8342c', '#f2b51c', '#2a6fdb', '#3c9a4a', '#ee7a1a', '#8a4fd0', '#2b2f36'];
 export const BLOCK_COLORS = ['#c9ced6', ...BEAM_COLORS];
 
@@ -49,7 +53,7 @@ export const isSpin = (o) => !!servoSpec(o)?.spin; // a motor without end stops
 export const motorName = (o) => (isSpin(o) ? 'Motore ' : 'Servo ') + o.model;
 export const servoSpec = (o) => (o && o.model && SERVO_MODELS[o.model]) || null;
 // Pulley sizes offered in the library (radius, mm).
-export const PULLEY_SIZES = [[4, 'Ø 8'], [6, 'Ø 12'], [10, 'Ø 20'], [16, 'Ø 32']];
+export const PULLEY_SIZES = [[4, 'Ø 8'], [6, 'Ø 12'], [10, 'Ø 20'], [16, 'Ø 32'], [24, 'Ø 48']];
 
 // Pull of a winch: its own setting, or what the chosen servo gives on the drum.
 export function winchForce(w) {
@@ -211,6 +215,7 @@ export function blockBox(b) {
 export const smooth = (p) => p.toy === 'ball' || p.toy === 'skittle' || !!p.ramp;
 function blockHas(b, w) {
   if (smooth(b)) return false;
+  if (b.gear) return gearHoles(b).some((h) => ['x', 'y', 'z'].every((q, k) => Math.abs(w[q] - h[k]) < EPS));
   if (b.wheel) return ['x', 'y', 'z'].every((q, k) => Math.abs(w[q] - b.c[k] - ((b.s[k] - 1) * P) / 2) < EPS); // only the hub
   const p = [w.x, w.y, w.z];
   for (let k = 0; k < 3; k++) {
@@ -463,6 +468,17 @@ export function findById(doc, id) {
   return null;
 }
 
+// Where the end of a rod is bolted on: the nearest point of the piece it belongs to, in the frame of that
+// piece, or on the ground.
+export function footOf(doc, a) {
+  const clip = (lo, hi) => a.p.map((v, k) => Math.min(hi[k], Math.max(lo[k], v)));
+  if (a.t !== 'pt') return a.t === 'world' ? { at: [a.p[0], a.p[1], FLOOR.z] } : null;
+  const p = doc.parts.find((q) => q.id === a.part), w = BEAM_W / 2;
+  if (!p) return null;
+  if (isBeam(p)) return { part: p.id, at: clip([-w, -w, -w], [(p.holes - 1) * P + w, w, w]) };
+  if (isServo(p)) { const b = servoLocalBox(p); return { part: p.id, at: clip(b.c.map((v, k) => v - b.h[k]), b.c.map((v, k) => v + b.h[k])) }; }
+  return { part: p.id, at: clip([-P / 2, -P / 2, -P / 2], p.s.map((n) => (n - 0.5) * P)) };
+}
 // World position (mm) of a string anchor.
 export function anchorPos(doc, a) {
   if (a.t === 'hole' || a.t === 'guide' || a.t === 'pt') {
@@ -531,7 +547,49 @@ export function wheelAt(n, x, z, layer, size) {
   s[k] = 1;
   return { type: 'block', wheel: true, c: h.map((v, i) => Math.round((v - ((s[i] - 1) * P) / 2) * 1000) / 1000), s, color: '#f2b51c', glue: false };
 }
+// Gears are wheels with teeth, one tooth every 3.14 mm of rim, so any two of them mesh when their rims
+// touch: n cells across, 8n teeth. An even n keeps that distance on the holes, whatever the two sizes.
+export const GEARS = { 2: '16 denti', 4: '32 denti', 6: '48 denti', 8: '64 denti' };
+export const gearAt = (n, x, z, layer, size) => ({ ...wheelAt(n, x, z, layer, size), gear: true, color: '#d9a03a' });
+export const rimSize = (p) => Math.max(...p.s);
+// The holes of a gear (world mm): the hub, and a cross of others around it to move something back and forth.
+export function gearHoles(g) {
+  const hub = hubOf(g), k = wheelAxis(g), far = rimSize(g) / 2 - 1, out = [hub];
+  for (let i = 1; i <= far; i++) for (const a of [0, 1, 2]) if (a !== k) for (const d of [i, -i]) { const q = hub.slice(); q[a] += d * P; out.push(q); }
+  return out;
+}
+// Do two gears mesh? Same plane, and as far apart as their two radii.
+export function meshing(a, b) {
+  const k = wheelAxis(a), u = hubOf(a), v = hubOf(b);
+  return k === wheelAxis(b) && Math.abs(u[k] - v[k]) < 1 && Math.abs(Math.hypot(...vsub(u, v)) - ((rimSize(a) + rimSize(b)) * P) / 2) < 0.7;
+}
+export function meshes(doc) {
+  const g = doc.parts.filter((p) => p.gear), out = [];
+  for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (meshing(g[i], g[j])) out.push([g[i], g[j]]);
+  return out;
+}
+// How far each gear is turned (rad), so that the teeth of one meet the gaps of the next.
+export function gearPhases(doc) {
+  const out = new Map(), pairs = meshes(doc), at = (k, d) => (k === 1 ? Math.atan2(d[2], d[0]) : k === 2 ? Math.atan2(-d[1], d[0]) : Math.atan2(d[2], d[1])), part = (v) => v - Math.floor(v), T = Math.PI * 2;
+  for (const g of doc.parts) {
+    if (!g.gear || out.has(g.id)) continue;
+    out.set(g.id, 0);
+    const queue = [g];
+    while (queue.length) {
+      const a = queue.shift();
+      for (const m of pairs) {
+        const b = m[0] === a ? m[1] : m[1] === a ? m[0] : null;
+        if (!b || out.has(b.id)) continue;
+        const an = at(wheelAxis(a), vsub(hubOf(b), hubOf(a))), f = part(((an - out.get(a.id)) * rimSize(a) * 8) / T);
+        out.set(b.id, an + Math.PI - ((0.5 - f) * T) / (rimSize(b) * 8));
+        queue.push(b);
+      }
+    }
+  }
+  return out;
+}
 export function partLabel(part) {
+  if (part.gear) return `Ingranaggio, ${GEARS[rimSize(part)] || ''}`;
   if (part.wheel) return `Ruota ${WHEELS[Math.max(...part.s)] || ''}`.trim();
   if (part.toy) return TOYS[part.toy]?.name || 'Oggetto';
   if (part.magnet) return 'Calamita';

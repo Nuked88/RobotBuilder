@@ -1,7 +1,7 @@
 // MuJoCo (WebAssembly) wrapper: compile the document, step it, read results back.
 import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
-import { qMul, qRot } from './model.js';
+import { qMul, qRot, RODS } from './model.js';
 import { Strands } from './strands.js';
 import { struck, around, passages } from './rope.js';
 
@@ -29,19 +29,19 @@ function arc(data, g, a, p) {
   }
   return out;
 }
-function round(pts, bend) { pts.wraps.push(pts.length + Math.floor((bend.length + 1) / 2) - 1); pts.push(...bend); }
+function round(pts, bend, g) { pts.over.push(g); pts.wraps.push(pts.length + Math.floor((bend.length + 1) / 2) - 1); pts.push(...bend); }
 
 function tendonLine(data, t) {
   const adr = data.ten_wrapadr[t], num = data.ten_wrapnum[t];
   const xp = data.wrap_xpos, obj = data.wrap_obj;
   const pts = [];
   pts.wraps = []; // index of the middle of each arc around a pulley
-  pts.geoms = new Set(); // and which pulleys those are
+  pts.over = []; // and which pulley (geom) each one goes round
   for (let k = 0; k < num; k++) {
     const i = adr + k;
     const p = [xp[3 * i], xp[3 * i + 1], xp[3 * i + 2]], last = pts[pts.length - 1];
     const o = obj[i];
-    if (o >= 0 && k > 0 && obj[i - 1] === o) { pts.geoms.add(o); round(pts, arc(data, o, last, p)); } // second tangent point on a pulley
+    if (o >= 0 && k > 0 && obj[i - 1] === o) round(pts, arc(data, o, last, p), o); // second tangent point on a pulley
     else if (last && Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) + Math.abs(p[2] - last[2]) < 1e-7) continue; // a spare point
     pts.push(p);
   }
@@ -87,7 +87,7 @@ function routeIn(doc, mouths) {
     const own = new Strands(mj, doc, meta);
     if (own.any) { own.bind(m, d); own.lay(); } else mj.mj_forward(m, d);
     const line = capped(tendonLine(d, mj.mj_name2id(m, mj.mjtObj.mjOBJ_TENDON.value, meta.strings[0].tendon)), d, headIds(m, meta.strings[0])), out = line.map((p) => p.map((v) => v * 1000));
-    out.on = new Set(doc.pulleys.filter((w) => line.geoms.has(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
+    out.on = new Set(doc.pulleys.filter((w) => line.over.includes(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`))).map((w) => w.id));
     return out;
   } finally { d?.delete(); m?.delete(); }
 }
@@ -104,7 +104,8 @@ export class Sim {
     const lengths = {};
     for (const [sid, info] of Object.entries(first.meta.strings)) {
       const id = mj.mj_name2id(m1, mj.mjtObj.mjOBJ_TENDON.value, info.tendon);
-      if (id >= 0) lengths[sid] = d1.ten_length[id];
+      const s = doc.strings.find((q) => String(q.id) === sid);
+      if (id >= 0) lengths[sid] = d1.ten_length[id] + (s.kind === 'string' ? (s.slack || 0) / 1000 : 0); // more string than it takes to get there
     }
     d1.delete(); m1.delete();
     // pass 2: the real model, with rope lengths and spring rest lengths baked in
@@ -125,6 +126,7 @@ export class Sim {
       this.tendonId[sid] = id('mjOBJ_TENDON', info.tendon);
       if (info.actuator) this.actId[sid] = id('mjOBJ_ACTUATOR', info.actuator);
     }
+    this.pistonId = {}; for (const [sid, p] of Object.entries(this.meta.pistons)) this.pistonId[sid] = id('mjOBJ_ACTUATOR', p.actuator);
     this.servoId = {}; this.servoDof = {};
     for (const [pinId, s] of Object.entries(this.meta.servos)) {
       this.servoId[pinId] = id('mjOBJ_ACTUATOR', s.actuator);
@@ -141,7 +143,7 @@ export class Sim {
       catches: list.map((c) => ({ toy: c.toy, eq: id('mjOBJ_EQUALITY', c.name), body: this.bodyId[c.toy], held: false, f: null })),
     })).filter((m) => m.catches.length);
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
-    this.gentle(doc);
+    this.gentle(doc); this.fitPistons();
     this.time = 0;
     this.frozen = new Map(); // part id -> joints kept where they are
     this.stir = new Set(); // bodies let go of: at rest they may be asleep (see the sleep flag in mjcf.js), and must notice
@@ -176,6 +178,16 @@ export class Sim {
       this.reels.push({ sid, a, t: this.tendonId[sid], winch: String(info.winch), wind: info.wind, give: cap / kp(a), first, stop: loose ? 0.014 : 0 });
     }
   }
+  // A piston is as stiff and as strong as what it moves can bear: a single block weighs a third of a gram,
+  // and full force would shoot it away in one step.
+  fitPistons() {
+    const M = this.model, n = M.actuator_gainprm.length / M.nu, b = M.actuator_biasprm.length / M.nu, dt = M.opt.timestep;
+    for (const [sid, a] of Object.entries(this.pistonId)) {
+      const m = 1 / Math.max(1e-6, M.tendon_invweight0[this.tendonId[sid]]), kp = Math.min(M.actuator_gainprm[n * a], m * (0.4 / dt) ** 2), F = Math.min(M.actuator_forcerange[2 * a + 1], m * 3000);
+      M.actuator_gainprm[n * a] = kp; M.actuator_biasprm[b * a + 1] = -kp; M.actuator_biasprm[b * a + 2] = -2 * Math.sqrt(kp * m);
+      M.actuator_forcerange[2 * a] = -F; M.actuator_forcerange[2 * a + 1] = F;
+    }
+  }
   // How far a winch can have turned with its strings as they are now (mm). Beyond this it would only
   // pull harder on something that does not move, or bring what hangs right up to the last pulley.
   reach(winchId) {
@@ -208,6 +220,7 @@ export class Sim {
       const turn = (c.winch?.[info.winch] ?? 0) / 1000;
       set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed, info.winch);
     }
+    for (const [sid, a] of Object.entries(this.pistonId)) set(a, this.lengths[sid] + (c.piston?.[sid] ?? 0) / 1000, RODS.piston.speed / 1000, sid);
     for (const m of this.magnets) {
       const on = !!c.magnet?.[m.id];
       if (on === m.on) continue;
@@ -306,15 +319,17 @@ export class Sim {
   }
 
   // Polyline of a string's current path (m), wrapping arcs included.
+  // Which pulley a geom is.
+  pulleyOf(g) { return (this.pulleys ||= new Map(this.doc.pulleys.map((w) => [mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`), w.id]))).get(g); }
   tendonPath(sid) {
     const t = this.tendonId[sid];
     if (t === undefined || t < 0) return null;
     const r = this.strands.lies(sid);
     if (!r) return capped(tendonLine(this.data, t), this.data, this.headId[sid]);
-    const pts = []; pts.wraps = []; pts.geoms = new Set(); pts.loose = true;
+    const pts = []; pts.wraps = []; pts.over = []; pts.loose = true;
     r.legs.forEach((l, i) => {
       const own = l.chain ? l.chain.points() : l.points();
-      if (r.arcs[i]) { const g = r.items[i].geom; pts.geoms.add(g); round(pts, arc(this.data, g, pts[pts.length - 1], own[0])); }
+      if (r.arcs[i]) { const g = r.items[i].geom; round(pts, arc(this.data, g, pts[pts.length - 1], own[0]), g); }
       pts.push(...(i && !r.arcs[i] ? own.slice(1) : own));
     });
     return capped(pts, this.data, this.headId[sid]);
@@ -324,6 +339,9 @@ export class Sim {
   tension(sid) {
     const t = this.tendonId[sid];
     if (t === undefined || t < 0) return 0;
+    const kind = this.meta.strings[sid].kind; // a piston and a spring push as well: how hard, either way
+    if (kind === 'piston') return Math.abs(this.data.actuator_force[this.pistonId[sid]] || 0);
+    if (kind === 'spring') return this.model.tendon_stiffness[t] * Math.abs(this.data.ten_length[t] - this.model.tendon_lengthspring[2 * t + 1]);
     let T = 0;
     const a = this.actId[sid];
     if (a !== undefined && a >= 0) T += -this.data.actuator_force[a];

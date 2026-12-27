@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  motorName, wheelAxis, rampCorners, qInv, qMul, qRot, vadd, vsub, vscale, arr,
+  motorName, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 import { passages } from './rope.js';
@@ -44,7 +44,7 @@ export function servoParams(o) {
 export function buildMJCF(doc, opts = {}) {
   const L0 = opts.lengths || {};  // stringId -> rest length (m) from a previous compile
   const warnings = [];
-  const meta = { parts: {}, strings: {}, servos: {}, pins: {}, pulleys: {}, winches: {}, magnets: {} };
+  const meta = { parts: {}, strings: {}, servos: {}, pins: {}, pulleys: {}, winches: {}, magnets: {}, pistons: {} };
   const G = 'G';
   const partById = new Map(doc.parts.map((p) => [p.id, p]));
   const poses = new Map([[G, IDENT]]);
@@ -62,6 +62,8 @@ export function buildMJCF(doc, opts = {}) {
     pinMem.set(pin, mem);
     if (mem.length < 2) warnings.push({ level: 'info', text: 'Un perno non collega niente.', ids: [pin.id] });
     else if (pin.type === 'weld') for (let k = 1; k < mem.length; k++) union(key(mem[0]), key(mem[k]));
+    // a gear holds on to its axle: whatever wheels and gears share it turn together
+    else { const r = mem.filter((m) => m.part?.wheel); if (r.some((m) => m.part.gear)) for (const m of r) union(r[0].part.id, m.part.id); }
   }
   for (const [a, b] of glueLinks(doc)) union(a, b);
   const driven = new Map();
@@ -92,8 +94,12 @@ export function buildMJCF(doc, opts = {}) {
     if (mem.length < 2 || pin.type === 'weld') continue;
     const n = fam(pin);
     let any = false;
+    const met = new Set(), rolls = mem.some((m) => m.part?.wheel);
     for (let k = 1; k < mem.length; k++) {
-      any = link(key(mem[0]), key(mem[k]), { id: pin.id, kind: pin.type, obj: pin, pos: arr(toWorld(n, pin.x, pin.z, pin.lo)), axis: vscale(NVEC[n], -1), name: `pin${pin.id}_${key(mem[k])}` }) || any;
+      const c = find(key(mem[k]));
+      if (met.has(c)) continue;
+      met.add(c);
+      any = link(key(mem[0]), key(mem[k]), { id: pin.id, kind: pin.type, obj: pin, rolls, pos: arr(toWorld(n, pin.x, pin.z, pin.lo)), axis: vscale(NVEC[n], -1), name: `pin${pin.id}_${key(mem[k])}` }) || any;
     }
     if (!any) warnings.push({ level: 'info', text: 'Un perno liscio unisce pezzi che sono già bloccati tra loro: non può girare.', ids: [pin.id] });
   }
@@ -137,7 +143,7 @@ export function buildMJCF(doc, opts = {}) {
     bfs(c);
   }
   // crates and balls are meant to be loose, and so is whatever stands on wheels
-  const rolls = (c) => members.get(c).some((p) => p.wheel) || (children.get(c) || []).some(rolls);
+  const rolls = (c) => members.get(c).some((p) => p.wheel && !p.gear) || (children.get(c) || []).some(rolls);
   const adrift = freeRoots.filter((c) => !members.get(c).every((p) => p.toy) && !rolls(c));
   if (adrift.length) warnings.push({ level: 'warn', text: `${adrift.length === 1 ? 'Un pezzo non è fissato' : adrift.length + ' pezzi non sono fissati'} alla base: ${adrift.length === 1 ? 'cadrà' : 'cadranno'}.`, ids: adrift.map((c) => members.get(c)[0].id) });
 
@@ -177,7 +183,8 @@ export function buildMJCF(doc, opts = {}) {
     const items = [];
     const point = (node, p) => items.push({ kind: 'site', node, p, name: addSite(node, p) });
     let winch = null;
-    const mouths = s.touch === false ? [] : opts.mouths?.get(s.id) || passages(doc, s.anchors), heads = [null, null]; // where it goes in and out of the holes
+    const free = s.touch === false || isRod(s); // goes through everything
+    const mouths = free ? [] : opts.mouths?.get(s.id) || passages(doc, s.anchors), heads = [null, null]; // where it goes in and out of the holes
     s.anchors.forEach((a, k) => {
       if (a.t === 'hole' || a.t === 'guide') {
         const part = partById.get(a.part);
@@ -230,7 +237,7 @@ export function buildMJCF(doc, opts = {}) {
     items.forEach((it, i) => {
       path += xmlOf(it);
       const next = items[i + 1];
-      if (s.touch === false || !next) return;
+      if (free || !next) return;
       const home = it.kind === 'site' ? it : next, spare = Array.from({ length: it.inner ? 0 : Math.max(4, Math.min(8, Math.floor(56 / items.length))) }, () => addSite(home.node, home.p));
       legs.push({ from: it.name, to: next.name, home: home.name, before: home === it, spare });
       path += spare.map((n) => `<site site="${n}"/>`).join('');
@@ -242,11 +249,18 @@ export function buildMJCF(doc, opts = {}) {
       const pre = (s.pretension ?? 4) / 1000;
       const k = s.stiffness ?? 60;
       if (rest !== undefined) attrs = ` stiffness="${f(k)}" springlength="0 ${f(Math.max(0.001, rest - pre))}"`;
+    } else if (s.kind === 'spring') { // pushes as well as it pulls
+      const k = s.stiffness ?? RODS.spring.stiffness;
+      if (rest !== undefined) attrs = ` stiffness="${f(k)}" springlength="${f(rest + (s.pretension || 0) / 1000)}"`;
+    } else if (s.kind === 'piston') {
+      const F = s.fmax ?? RODS.piston.force, name = `piston${s.id}`, L = rest ?? 0.05;
+      actuatorXml.push(`<position name="${name}" tendon="${tname}" kp="${DEFAULTS.winchKp}" dampratio="1" ctrlrange="${f(L * RODS.piston.min, L * RODS.piston.max)}" forcerange="${f(-F, F)}"/>`);
+      meta.pistons[s.id] = { actuator: name };
     } else if (!winch && rest !== undefined) {
       // a plain string: inextensible (hard limit), or a stiff cord that stretches a little if it has a stiffness
       attrs = s.stiffness > 0 ? ` stiffness="${f(s.stiffness)}" springlength="0 ${f(rest)}"` : ` limited="true" range="0 ${f(rest)}"`;
     }
-    tendonXml.push(`<spatial name="${tname}" width="0.0006" damping="0.3"${attrs}>${path}</spatial>`);
+    tendonXml.push(`<spatial name="${tname}" width="0.0006" damping="${s.kind === 'spring' ? f(0.06 * Math.sqrt(s.stiffness ?? RODS.spring.stiffness)) : 0.3}"${attrs}>${path}</spatial>`);
     meta.strings[s.id] = { tendon: tname, legs, heads, size: items.length + legs.reduce((n, l) => n + l.spare.length, 0), kind: s.kind, winch: winch ? winch.id : null, wind: s.wind === -1 ? -1 : 1 };
     if (winch) {
       const fmax = winchForce(winch);
@@ -268,7 +282,7 @@ export function buildMJCF(doc, opts = {}) {
       if (part.toy === 'ball') return `<geom name="geom${part.id}" type="sphere" size="${fm([h[0]])}" pos="${fm(c)}" mass="${f(part.mass / 1000)}" condim="6" friction="1 0.002 0.0003" contype="1" conaffinity="65535"/>`;
       if (part.toy === 'skittle') return `<geom name="geom${part.id}" type="cylinder" size="0.0062 0.009" pos="0.004 0.004 0.00505" mass="${f(part.mass * 0.8 / 1000)}" contype="1" conaffinity="65535"/><geom type="cylinder" size="0.0042 0.007" pos="0.004 0.004 0.021" mass="${f(part.mass * 0.2 / 1000)}" contype="1" conaffinity="65535"/>`;
       if (part.ramp) return `<geom name="geom${part.id}" type="mesh" mesh="ramp${part.id}" density="${DEFAULTS.blockDensity}" friction="1 0.005 0.0001" contype="1" conaffinity="65535"/>`;
-      if (part.wheel) { const k = wheelAxis(part), r = Math.max(...h); return `<geom name="geom${part.id}" type="cylinder" size="${fm([r, 3.6])}" pos="${fm(c)}" zaxis="${[0, 1, 2].map((i) => +(i === k)).join(' ')}" density="900" condim="4" friction="1.1 0.003 0.0001" contype="1" conaffinity="65535"/>`; }
+      if (part.wheel) { const k = wheelAxis(part), r = Math.max(...h) - (part.gear ? 0.35 : 0); return `<geom name="geom${part.id}" type="cylinder" size="${fm([r, 3.6])}" pos="${fm(c)}" zaxis="${[0, 1, 2].map((i) => +(i === k)).join(' ')}" density="900" condim="4" friction="1.1 0.003 0.0001" contype="1" conaffinity="65535"/>`; }
       return `<geom name="geom${part.id}" type="box" size="${fm(h)}" pos="${fm(c)}" ${part.mass > 0 ? `mass="${f(part.mass / 1000)}"` : `density="${DEFAULTS.blockDensity}"`} contype="1" conaffinity="65535"/>`;
     }
     if (isServo(part)) {
@@ -304,7 +318,7 @@ export function buildMJCF(doc, opts = {}) {
     } else {
       const j = linkTo.edge.joint;
       const sv = j.kind === 'servo' ? servoParams(j.obj) : null;
-      const range = sv ? sv.range : j.obj.free ? null : (j.obj.range || [-170, 170]);
+      const range = sv ? sv.range : j.obj.free || j.rolls ? null : (j.obj.range || [-170, 170]);
       const lim = range ? ` range="${f(rad(range[0] - (sv && isServo(j.obj) ? 3 : 0)), rad(range[1] + (sv && isServo(j.obj) ? 3 : 0)))}"` : '';
       out.push(`${indent(depth + 1)}<joint name="${j.name}" type="hinge" pos="${fm(localPt(pose, j.pos))}" axis="${f(...localDir(pose, vscale(j.axis, linkTo.sign)))}"${lim} damping="${DEFAULTS.jointDamping}" armature="${f(sv ? sv.armature : DEFAULTS.armature)}"${sv?.spin ? ` frictionloss="${f(sv.tmax * 0.05)}"` : ''}/>`);
       (meta.pins[j.id] ||= []).push(j.name);
@@ -339,6 +353,22 @@ export function buildMJCF(doc, opts = {}) {
     if (e.joint.kind === 'servo') warnings.push({ level: 'warn', text: 'Un servo chiude un anello del meccanismo e non può muoverlo: spostalo su un altro perno.', ids: [e.joint.id] });
   }
 
+  // ---- gears: two that touch, turning on the same piece, go round together, each its own way
+  const turnsOn = (g) => {
+    const c = find(g.id), n = NVEC['xyz'[wheelAxis(g)]], hub = hubOf(g);
+    return edges.filter((e) => e.used && (e.a === c || e.b === c) && Math.abs(Math.abs(vdot(e.joint.axis, n)) - 1) < 1e-6 && Math.hypot(...vcross(vsub(hub, e.joint.pos), n)) < 0.5).map((e) => {
+      const kid = parent.get(e.b)?.edge === e ? e.b : e.a;
+      return { on: e.a === c ? e.b : e.a, joint: e.joint.name, s: vdot(e.joint.axis, n) * parent.get(kid).sign * (kid === c ? 1 : -1) };
+    });
+  };
+  const geared = new Set();
+  for (const [a, b] of meshes(doc)) {
+    const A = turnsOn(a), B = turnsOn(b), p = A.find((x) => B.some((y) => y.on === x.on)), q = p && B.find((y) => y.on === p.on), k = p && [p.joint, q.joint].sort().join();
+    if (!p || p.joint === q.joint || geared.has(k)) continue;
+    geared.add(k);
+    eqXml.push(`<joint joint1="${p.joint}" joint2="${q.joint}" polycoef="0 ${f((-rimSize(b) / rimSize(a)) * p.s * q.s)} 0 0 0"/>`);
+  }
+
   // ---- magnets: one bond ready for every loose thing they could catch, off until they touch
   for (const m of doc.parts) {
     if (!m.magnet) continue;
@@ -366,7 +396,7 @@ export function buildMJCF(doc, opts = {}) {
   </default>
 ${ramps.length ? `  <asset>\n${ramps.map((p) => `    <mesh name="ramp${p.id}" vertex="${rampCorners(p).map((v) => fm(v)).join(' ')}"/>`).join('\n')}\n  </asset>\n` : ''}  <worldbody>
     <geom name="floor" type="plane" pos="0 0 ${f(mm(FLOOR.z))}" size="1 1 0.01" contype="1" conaffinity="65535"/>
-${doc.parts.some((p) => p.toy || p.wheel) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
+${doc.parts.some((p) => p.toy || (p.wheel && !p.gear)) ? hillBoxes().map(([c, h]) => `    <geom type="box" pos="${fm(c)}" size="${fm(h)}" contype="1" conaffinity="65535"/>`).join('\n') : ''}
 ${extras.get(G).map((x) => '    ' + x).join('\n')}
 ${out.join('\n')}
   </worldbody>

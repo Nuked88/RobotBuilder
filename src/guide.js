@@ -2,11 +2,12 @@
 // faint around it. One click puts it there. What has been built is read from the design itself,
 // so undo, breaking a piece or coming back tomorrow all just work.
 import { THREE } from './scene.js';
-import { FLOOR, P, fam, isBeam, isServo, holeWorld, solidBox, docBounds, shiftItem, pinMembers, glueLinks, anchorPos } from './model.js';
+import { FLOOR, P, fam, isBeam, isServo, holeWorld, solidBox, docBounds, shiftItem, pinMembers, glueLinks, anchorPos, isRod } from './model.js';
 import { PLANS, SOLUTIONS, listOf, tied } from './plans.js';
 import { stringRoute } from './physics.js';
 import { challengeById } from './challenges.js';
 import { once } from './shapes.js';
+import { Rod, rodAt } from './rods.js';
 
 const near = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.6;
 const turnOf = (a) => (((a || 0) % 360) + 360) % 360;
@@ -16,7 +17,7 @@ function same(a, b) {
   if (a.anchors) return a.kind === b.kind && a.anchors.length === b.anchors.length && a.anchors.every((x, i) => (x.id ?? x.part) !== undefined && (x.id ?? x.part) === (b.anchors[i].id ?? b.anchors[i].part));
   if (a.coll) return fam(a) === fam(b) && near(a.x, b.x) && near(a.z, b.z) && a.layer === b.layer && (a.coll === 'winches' || a.r === b.r);
   if (a.type !== b.type) return false;
-  if (a.c) return !!b.c && a.c.every((v, k) => near(v, b.c[k])) && a.s.every((v, k) => v === b.s[k]) && !!a.wheel === !!b.wheel && a.toy === b.toy && !!a.magnet === !!b.magnet && !!a.ramp === !!b.ramp;
+  if (a.c) return !!b.c && a.c.every((v, k) => near(v, b.c[k])) && a.s.every((v, k) => v === b.s[k]) && !!a.wheel === !!b.wheel && !!a.gear === !!b.gear && a.toy === b.toy && !!a.magnet === !!b.magnet && !!a.ramp === !!b.ramp;
   return fam(a) === fam(b) && near(a.x, b.x) && near(a.z, b.z) && near(a.layer, b.layer) && near(turnOf(a.angle), turnOf(b.angle)) && a.holes === b.holes && a.model === b.model && (a.dir || 1) === (b.dir || 1);
 }
 const planOf = (id) => {
@@ -26,7 +27,7 @@ const planOf = (id) => {
   return s ? { id, name: 'Una soluzione', ...s, then: [] } : null;
 };
 // What to hold in your hand to place a piece.
-export const itemFor = (p) => (p.coll === 'winches' ? 'winch' : p.coll === 'pulleys' ? 'pulley:' + p.r : p.coll === 'strings' ? p.kind : p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.ramp ? 'ramp' : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
+export const itemFor = (p) => (p.coll === 'winches' ? 'winch' : p.coll === 'pulleys' ? 'pulley:' + p.r : p.coll === 'strings' ? p.kind : p.toy ? 'toy:' + p.toy : p.magnet ? 'magnet' : p.ramp ? 'ramp' : p.gear ? 'gear:' + Math.max(...p.s) : p.wheel ? 'rim:' + Math.max(...p.s) : p.type === 'block' ? 'block:' + p.color : isServo(p) ? 'servo:' + p.model : 'beam');
 
 export function createGuide({ S, view, pushUndo, commit }) {
   const root = new THREE.Group(), cache = { key: '', doc: null };
@@ -122,7 +123,7 @@ export function createGuide({ S, view, pushUndo, commit }) {
       if (!s?.next?.anchors || !ghosts) return null;
       const cam = view.camera, aim = cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(cam.position.distanceTo(new THREE.Vector3(...ghosts.at))).add(cam.position);
       const list = [...s.next.anchors.slice(0, knots), { t: 'world', p: [aim.x, aim.y, aim.z] }];
-      return stringRoute(S.doc, list, s.next.kind);
+      return isRod(s.next) ? rodAt(S.doc, { kind: s.next.kind, anchors: list }) : stringRoute(S.doc, list, s.next.kind);
     },
     tick(t, visible) {
       const s = visible ? guide.state() : null;
@@ -161,9 +162,10 @@ export function createGuide({ S, view, pushUndo, commit }) {
   };
   // The rest of the string, and a ball on the point to click.
   function knotMesh(p) {
-    const pts = stringRoute(S.doc, p.anchors, p.kind) || p.anchors.map((a) => anchorPos(S.doc, a)).map((q) => [q.x, q.y, q.z]);
-    const g = view.ropeMesh(pts, 0.7, now), q = anchorPos(S.doc, p.anchors[knots]), ball = new THREE.Mesh(once('knot', () => new THREE.SphereGeometry(4.6, 20, 14)), now);
+    const solid = isRod(p) && rodAt(S.doc, p), pts = (!solid && stringRoute(S.doc, p.anchors, p.kind)) || p.anchors.map((a) => anchorPos(S.doc, a)).map((q) => [q.x, q.y, q.z]);
+    const g = solid ? new THREE.Group() : view.ropeMesh(pts, 0.7, now), q = anchorPos(S.doc, p.anchors[knots]), ball = new THREE.Mesh(once('knot', () => new THREE.SphereGeometry(4.6, 20, 14)), now);
     const edge = new THREE.LineSegments(once('knot edges', () => new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(5, 0), 1)), line); edge.raycast = () => {}; edge.renderOrder = 21; ball.add(edge); edge.userData.keep = true;
+    if (solid) new Rod(g, p.kind, later).lay(...solid.pts, Math.hypot(...solid.pts[0].map((v, k) => v - solid.pts[1][k])), solid.feet);
     ball.position.set(q.x, q.y, q.z); g.add(ball);
     return g;
   }

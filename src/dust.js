@@ -75,7 +75,7 @@ export function createDust({ S, view }) {
   function follow(dt) {
     if (dt <= 0) return;
     for (const p of S.doc.parts) {
-      if (!p.wheel && !p.toy) continue;
+      if ((!p.wheel || p.gear) && !p.toy) continue;
       const g = view.objects.get(p.id)?.group;
       if (!g) continue;
       const at = new THREE.Vector3(...p.s.map((v) => ((v - 1) * P) / 2)).applyQuaternion(g.quaternion).add(g.position), a = last.get(p.id);

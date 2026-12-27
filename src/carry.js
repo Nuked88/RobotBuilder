@@ -63,7 +63,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
     const kind = !doc.parts.includes(main) ? 'wheel' : whole && items.filter((o) => doc.parts.includes(o)).length > 1 ? 'group' : isBeam(main) ? 'beam' : isServo(main) ? 'servo' : main.wheel ? 'rim' : 'group';
     C = {
       main, items, ids, kind, copy, whole, own: false, bad: false, link: null, key: '', socket: null, onto: null, spun: null,
-      rolls: whole && items.some((o) => o.wheel), // it has to be free to drive away
+      rolls: whole && items.some((o) => o.wheel && !o.gear), // it has to be free to drive away
       parts: items.filter((o) => doc.parts.includes(o)), wheels: items.filter((o) => doc.pulleys.includes(o) || doc.winches.includes(o)),
       held: copy ? [] : doc.pins.filter((p) => !set.has(p) && pinMembers(doc, p).some((m) => m.part && ids.has(m.part.id))),
       dist: point ? point.distanceTo(view.camera.position) : 90, freed: false,
