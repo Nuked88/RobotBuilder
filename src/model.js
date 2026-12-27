@@ -289,7 +289,7 @@ export function shaftMembers(doc, servo) {
   return out;
 }
 // Does a motor move anything at all? A pulley on its shaft counts.
-export const drives = (doc, servo) => shaftMembers(doc, servo).length > 0 || doc.pulleys.some((w) => shaftUnder(doc, w) === servo);
+export const drives = (doc, servo) => shaftMembers(doc, servo).length > 0 || [...doc.pulleys, ...doc.winches].some((w) => shaftUnder(doc, w) === servo);
 // What a servo sits on: whatever has a hole right under its case, on the shaft axis.
 export function servoMount(doc, servo) {
   const sp = servoSpec(servo) || SERVO_MODELS.SG90;
@@ -443,6 +443,16 @@ export function mountOf(doc, item) {
 }
 // The motor whose shaft goes through this place, with nothing in between.
 export const shaftUnder = (doc, item) => doc.parts.find((s) => isServo(s) && fam(s) === fam(item) && Math.abs(s.x - item.x) < EPS && Math.abs(s.z - item.z) < EPS && (item.layer === s.layer || item.layer === s.layer + (s.dir || 1)));
+// A pulley or the drum of a winch, by its number.
+export const wheelOf = (doc, id) => doc.pulleys.find((e) => e.id === id) || doc.winches.find((e) => e.id === id);
+// How the drum of a winch goes round. null: as far as its string lets it, winding it in and letting it out.
+// 'free': for as long as you like, as any motor does, because it drives a belt or has no string yet.
+// 'shaft': with the motor it sits on, and so do its strings.
+export function drumOf(doc, w) {
+  if (mountOf(doc, w).shaft) return 'shaft';
+  const own = doc.strings.filter((s) => s.anchors.some((a) => a.t === 'winch' && a.id === w.id));
+  return !own.length || own.some((s) => s.loop) ? 'free' : null;
+}
 // What a pulley could turn with, best first: {servo} if it sits on a shaft, else the pieces on the same axle,
 // wheels before the rest. What it does turn with when a belt pulls it, or nothing, is decided in mjcf.js.
 export function axleOf(doc, w) {
@@ -522,7 +532,7 @@ export function anchorPos(doc, a) {
   }
   if (a.t === 'winch') {
     const w = doc.winches.find((e) => e.id === a.id);
-    return w ? wheelWorld(w) : null;
+    return w ? toWorld(fam(w), w.x + (a.sx || 0) * w.r, w.z + (a.sz || 0) * w.r, w.layer) : null; // in a belt, where it bends round it
   }
   if (a.t === 'gap') { const g = gapOf(doc, a); return g && toWorld(g.n, g.p.x + g.u[0] * g.mid, g.p.z + g.u[1] * g.mid, g.p.layer); }
   return null;
@@ -538,7 +548,7 @@ export function gapOf(doc, { id, id2 }) {
 // A string closed in a ring round its pulleys (`loop`): the pulleys, in order, with everything belt.js wants
 // to know. Null if there are not two of them turning the same way.
 export function beltOf(doc, s) {
-  const wheels = s.anchors.map((a) => a.t === 'pulley' && doc.pulleys.find((e) => e.id === a.id));
+  const wheels = s.anchors.map((a) => onRing(a) && wheelOf(doc, a.id));
   if (wheels.length < 2 || wheels.some((w) => !w || fam(w) !== fam(wheels[0])) || new Set(wheels).size < 2) return null;
   const C = wheels.map((w) => arr(wheelWorld(w))), R = wheels.map((w) => w.r), n = NVEC[fam(wheels[0])], S = beltSenses(C, n, R, s.anchors.map((a) => a.flip));
   return S && { wheels, C, R, n, S };
@@ -548,9 +558,11 @@ export function beltRoute(doc, s) { const b = beltOf(doc, s); return b && beltPa
 // Each point of a belt is the middle of its bend: that is where it is shown, and where you take it.
 function fitBelt(doc, s) {
   const way = beltRoute(doc, s);
-  if (way) s.anchors = s.anchors.map((a, i) => { const w = doc.pulleys.find((e) => e.id === a.id), q = toFam(fam(w), { x: way.pts[way.mid[i]][0], y: way.pts[way.mid[i]][1], z: way.pts[way.mid[i]][2] }), L = Math.hypot(q.x - w.x, q.z - w.z) || 1; return { ...a, sx: +((q.x - w.x) / L).toFixed(6), sz: +((q.z - w.z) / L).toFixed(6) }; });
+  if (way) s.anchors = s.anchors.map((a, i) => { const w = wheelOf(doc, a.id), q = toFam(fam(w), { x: way.pts[way.mid[i]][0], y: way.pts[way.mid[i]][1], z: way.pts[way.mid[i]][2] }), L = Math.hypot(q.x - w.x, q.z - w.z) || 1; return { ...a, sx: +((q.x - w.x) / L).toFixed(6), sz: +((q.z - w.z) / L).toFixed(6) }; });
   return !!way;
 }
+// What a belt can go round: pulleys, and the drums of winches, that drive it.
+export const onRing = (a) => a?.t === 'pulley' || a?.t === 'winch';
 // Points a string only goes by, where it cannot begin or end.
 export const passing = (a) => a?.t === 'pulley' || a?.t === 'gap';
 
@@ -672,7 +684,7 @@ export function prune(doc) {
       return a.t === 'board' || a.t === 'world' || (a.t === 'pulley' && pulIds.has(a.id)) || (a.t === 'gap' && !!gapOf(doc, a)) || (a.t === 'winch' && winIds.has(a.id));
     });
     if (s.loop) { // a belt has no ends: as long as two pulleys are left it holds
-      s.anchors = s.anchors.filter((a, i, l) => a.t === 'pulley' && !(l.length > 1 && l[(i + 1) % l.length].id === a.id));
+      s.anchors = s.anchors.filter((a, i, l) => onRing(a) && !(l.length > 1 && l[(i + 1) % l.length].id === a.id));
       if (!fitBelt(doc, s)) s.anchors = [];
       continue;
     }

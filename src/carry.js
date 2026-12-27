@@ -212,7 +212,7 @@ export function createCarry({ S, view, hoverTarget, moveSet, moveItems, ensurePi
       else { sx = x; sy = y; }
     }
     let s = view.pickSurface(sx, sy);
-    let h = hoverTarget(sx, sy, { ...(C.kind === 'wheel' ? S.doc.pulleys.includes(C.main) ? { hub: true, motor: true } : { shafts: false } : C.kind === 'servo' ? { shafts: false } : { motor: C.kind === 'rim' || (C.kind === 'beam' && 'front') }), sides: C.kind !== 'wheel' && C.kind !== 'rim' });
+    let h = hoverTarget(sx, sy, { ...(C.kind === 'wheel' ? { hub: true, motor: true } : C.kind === 'servo' ? { shafts: false } : { motor: C.kind === 'rim' || (C.kind === 'beam' && 'front') }), sides: C.kind !== 'wheel' && C.kind !== 'rim' });
     const piece = h ? h.t !== 'floor' : s.id !== undefined, at = h && piece ? toWorld(h.n, h.x, h.z, h.layer) : s.point;
     if (at ? away(at) > reach * (piece ? 1.4 : 1) : s.ray.direction.z < 0.14) { // too far, or just above the meadow: on the grass, no further than your arm
       const q = s.ray.direction, k = reach / (Math.hypot(q.x, q.y) || 1), p = { x: Math.min(FLOOR.x1, Math.max(FLOOR.x0, snapP(e.x + q.x * k))), y: Math.min(FLOOR.y1, Math.max(FLOOR.y0, snapP(e.y + q.y * k))), z: FLOOR.z };

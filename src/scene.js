@@ -800,6 +800,7 @@ export class View {
   }
   makeWheel(item, kind) {
     const g = this.wheelMesh(item, kind);
+    if (g.userData.box && mountOf(this.doc, item).shaft) g.remove(g.userData.box); // the motor is the one behind it
     setQuat(g, famQuat(fam(item), 0, item.dir || 1));
     const carrier = this.carrierFor(item);
     this.attach(g, carrier, wheelWorld(item));
@@ -845,7 +846,9 @@ export class View {
       spin.add(drum, cap); g.userData.spin = spin;
       const box = new Solid(soft(r * 2.6, LAYER - 1, r * 2.6, 0.7), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.45 }));
       box.position.y = LAYER;
-      g.add(spin, box);
+      // two marks near the rim show it turning
+      for (const k of [1, -1]) { const m = new THREE.Mesh(rod(1.1, 1.1, w + 0.5, 10), cap.material); m.position.x = k * r * 0.78; spin.add(m); }
+      g.add(spin, box); g.userData.box = box;
       g.userData.mat = mat;
     }
     g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData = { ...o.userData, id: item.id, kind }; } });
@@ -1116,7 +1119,7 @@ export class View {
       now.set(id, u);
       if (was !== undefined && Math.abs(u - was) < 25) roll(id, pts[i], i, back ? u - was : was - u);
     });
-    if (drum && ud.ran && Math.abs(total - ud.ran.total) < 25) { const g = this.objects.get(drum.id)?.group.userData.spin; if (g) g.rotation.y += ((ud.ran.total - total) / (this.doc.winches.find((w) => w.id === drum.id)?.r || 8)) * (s.wind === -1 ? 1 : -1); }
+    if (drum && !sim.meta.pulleys[drum.id]?.body && ud.ran && Math.abs(total - ud.ran.total) < 25) { const g = this.objects.get(drum.id)?.group.userData.spin; if (g) g.rotation.y += ((ud.ran.total - total) / (this.doc.winches.find((w) => w.id === drum.id)?.r || 8)) * (s.wind === -1 ? 1 : -1); }
     ud.ran = { at: now, total };
   }
 
@@ -1203,12 +1206,12 @@ export class View {
       o.group.position.set(pose.pos[0] * 1000, pose.pos[1] * 1000, pose.pos[2] * 1000);
       o.group.quaternion.set(pose.quat[1], pose.quat[2], pose.quat[3], pose.quat[0]);
     }
-    for (const w of this.doc.pulleys) { const a = sim.pulleyTurn(w.id), spin = this.objects.get(w.id)?.group.userData.spin; if (a !== null && spin) spin.rotation.y = -(w.dir || 1) * a; }
+    for (const w of [...this.doc.pulleys, ...this.doc.winches]) { const a = sim.pulleyTurn(w.id), spin = this.objects.get(w.id)?.group.userData.spin; if (a !== null && spin) spin.rotation.y = -(w.dir || 1) * a; }
   }
 
   resetPose() {
     for (const p of this.doc.parts) { const o = this.objects.get(p.id); if (o) this.placePart(o.group, p); }
-    for (const w of this.doc.pulleys) { const spin = this.objects.get(w.id)?.group.userData.spin; if (spin) spin.rotation.y = 0; }
+    for (const w of [...this.doc.pulleys, ...this.doc.winches]) { const spin = this.objects.get(w.id)?.group.userData.spin; if (spin) spin.rotation.y = 0; }
   }
 
   setHighlight(id, on, color = 0xffffff) {

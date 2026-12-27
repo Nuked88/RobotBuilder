@@ -7,7 +7,7 @@
 import {
   P, BEAM_W, LAYER, rad, holeWorld, guideWorld, pinMembers, mountOf, isBeam, isBlock, isServo, fam, NVEC, toWorld, famDir,
   partPose, glueLinks, shaftMembers, servoSpec, servoLocalBox, SERVO_MODELS, winchForce, wheelWorld, localToWorld, FLOOR,
-  motorName, anchorPos, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, gapOf, beltOf, axleOf, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
+  motorName, anchorPos, wheelAxis, hubOf, meshes, rimSize, rampCorners, isRod, RODS, gapOf, beltOf, axleOf, drumOf, qInv, qMul, qRot, vadd, vsub, vscale, vdot, vcross, arr,
 } from './model.js';
 import { hillBoxes } from './terrain.js';
 import { passages } from './rope.js';
@@ -41,6 +41,9 @@ export function servoParams(o) {
   return { tmax, range, kp, speed: sp ? rad(sp.speed) : null, armature: sp ? kp / 62500 : DEFAULTS.armature, travel: sp ? [-half, half] : [-150, 150] };
 }
 
+// The drum of a winch that turns for ever: as fast as the small gearmotor, and it pulls as the winch does.
+export const drumParams = (w) => ({ tmax: (winchForce(w) * w.r) / 1000, range: null, spin: (130 * Math.PI) / 30, armature: 2e-5, travel: [-100, 100] });
+
 export function buildMJCF(doc, opts = {}) {
   const L0 = opts.lengths || {};  // stringId -> rest length (m) from a previous compile
   const warnings = [];
@@ -52,8 +55,8 @@ export function buildMJCF(doc, opts = {}) {
   // A pulley only guides a string, and needs no body of its own. In a belt, or on the shaft of a motor, it
   // turns for real: it is one more piece, w and its number.
   const belts = doc.strings.filter((s) => s.loop).map((s) => ({ s, ...beltOf(doc, s) })).filter((b) => b.wheels);
-  const spools = new Map();
-  for (const w of doc.pulleys) if (belts.some((b) => b.wheels.includes(w)) || mountOf(doc, w).shaft) { const q = { id: `w${w.id}`, type: 'spool', w }; spools.set(w, q); poses.set(q.id, { pos: arr(wheelWorld(w)), quat: [1, 0, 0, 0] }); }
+  const spools = new Map(), drum = new Map(doc.winches.map((w) => [w, drumOf(doc, w)]));
+  for (const w of [...doc.pulleys, ...doc.winches]) if (drum.get(w) || belts.some((b) => b.wheels.includes(w)) || mountOf(doc, w).shaft) { const q = { id: `w${w.id}`, type: 'spool', w }; spools.set(w, q); poses.set(q.id, { pos: arr(wheelWorld(w)), quat: [1, 0, 0, 0] }); }
   const bits = [...doc.parts, ...spools.values()];
 
   // ---- rigid clusters -----------------------------------------------------
@@ -86,6 +89,7 @@ export function buildMJCF(doc, opts = {}) {
   const idle = [];
   const mountKey = (w) => { const m = mountOf(doc, w); return m.kind === 'part' ? m.part.id : G; };
   for (const [w, q] of spools) {
+    if (drum.get(w) === 'free') { meta.pulleys[w.id] = { turns: null }; continue; }
     const { servo, wheels, parts } = axleOf(doc, w), others = belts.filter((b) => b.wheels.includes(w)).flatMap((b) => b.wheels.filter((o) => o !== w).map((o) => find(mountKey(o))));
     const with_ = servo || wheels[0] || parts.find((p) => find(p.id) !== find(G) && !others.includes(find(p.id)));
     if (!servo && with_) union(with_.id, q.id);
@@ -128,6 +132,7 @@ export function buildMJCF(doc, opts = {}) {
     if (!ok) warnings.push({ level: 'warn', text: `${motorName(s)} è incollato al pezzo che dovrebbe muovere: allontanali o togli la colla dal blocco.`, ids: [s.id] });
   }
 
+  for (const [w, q] of spools) if (drum.get(w) === 'free') link(mountKey(w), q.id, { id: w.id, kind: 'servo', obj: w, drum: true, pos: poses.get(q.id).pos, axis: vscale(NVEC[fam(w)], -(w.dir || 1)), name: `servo${w.id}_j` });
   for (const q of idle) link(mountKey(q.w), q.id, { id: q.id, kind: 'spool', obj: { free: true }, rolls: true, pos: poses.get(q.id).pos, axis: NVEC[fam(q.w)], name: `pulj${q.w.id}` });
 
   // ---- spanning forest, grounded first -------------------------------------
@@ -180,7 +185,7 @@ export function buildMJCF(doc, opts = {}) {
     const mt = mountOf(doc, item);
     return mt.kind === 'part' ? mt.part.id : G;
   };
-  for (const pul of doc.pulleys) {
+  for (const pul of [...doc.pulleys, ...doc.winches.filter((w) => spools.has(w))]) {
     const node = spools.get(pul)?.id ?? mountNode(pul);
     meta.pulleys[pul.id] = { ...meta.pulleys[pul.id], node: mountNode(pul), body: spools.has(pul) ? bodyName(node) : null };
     const pose = poses.get(node);
@@ -301,8 +306,9 @@ export function buildMJCF(doc, opts = {}) {
       const aname = `winch${winch.id}_${s.id}`;
       actuatorXml.push(`<position name="${aname}" tendon="${tname}" kp="${DEFAULTS.winchKp}" dampratio="1" ctrlrange="0 ${f(len * 2 + 0.05)}" forcerange="${f(-fmax)} 0"/>`);
       meta.strings[s.id].actuator = aname;
-      const sp = servoSpec(winch);
-      if (sp) meta.strings[s.id].speed = rad(sp.speed) * mm(winch.r); // m/s of string
+      const sp = servoSpec(winch), how = drum.get(winch);
+      if (how) meta.strings[s.id].drum = { joint: `servo${how === 'shaft' ? mountOf(doc, winch).part.id : winch.id}_j`, r: mm(winch.r) };
+      else if (sp) meta.strings[s.id].speed = rad(sp.speed) * mm(winch.r); // m/s of string
     }
   }
 
@@ -351,7 +357,7 @@ export function buildMJCF(doc, opts = {}) {
       out.push(`${indent(depth + 1)}<freejoint name="free${rep.id}"/>`);
     } else {
       const j = linkTo.edge.joint;
-      const sv = j.kind === 'servo' ? servoParams(j.obj) : null;
+      const sv = j.kind === 'servo' ? (j.drum ? drumParams(j.obj) : servoParams(j.obj)) : null;
       const range = sv ? sv.range : j.obj.free || j.rolls ? null : (j.obj.range || [-170, 170]);
       const lim = range ? ` range="${f(rad(range[0] - (sv && isServo(j.obj) ? 3 : 0)), rad(range[1] + (sv && isServo(j.obj) ? 3 : 0)))}"` : '';
       out.push(`${indent(depth + 1)}<joint name="${j.name}" type="hinge" pos="${fm(localPt(pose, j.pos))}" axis="${f(...localDir(pose, vscale(j.axis, linkTo.sign)))}"${lim} damping="${DEFAULTS.jointDamping}" armature="${f(sv ? sv.armature : DEFAULTS.armature)}"${sv?.spin ? ` frictionloss="${f(sv.tmax * 0.05)}"` : ''}/>`);

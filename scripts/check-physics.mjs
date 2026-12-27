@@ -1,7 +1,7 @@
 // Smoke test: runs both finger examples headless and prints joint angles and string tensions for several drum turns.
 import { initPhysics, Sim } from '../src/physics.js';
 import { fingerDemo, fingerBeltDemo, armDemo } from '../src/demo.js';
-import { emptyDoc, toyPart, magnetPart } from '../src/model.js';
+import { emptyDoc, toyPart, magnetPart, prune } from '../src/model.js';
 await initPhysics();
 for (const [name, make] of [['v1 elastici', fingerDemo], ['v2 cinghia', fingerBeltDemo]]) {
   const doc = make();
@@ -66,4 +66,20 @@ for (const [name, make] of [['v1 elastici', fingerDemo], ['v2 cinghia', fingerBe
   }
   console.log('== calamita con tre oggetti');
   console.log(`presi ${sim.holding().length} su 3, velocità massima ${top.toFixed(2)} m/s`);
+}
+
+// A winch drives a belt for as long as you like; on the shaft of a motor its drum winds with the motor.
+{
+  const wall = { id: 1, type: 'block', c: [-64, 0, 8], s: [17, 1, 14], color: '#c9ced6' }, crate = { id: 2, ...toyPart('crate', [-40, -56, 8]) };
+  const belt = { ...emptyDoc(), glue: [], nextId: 20, parts: [wall, crate], winches: [{ id: 3, x: -40, z: 64, layer: 1, r: 8, fmax: 10 }], pulleys: [{ id: 4, x: 24, z: 64, layer: 1, r: 10 }], strings: [{ id: 5, kind: 'string', loop: true, anchors: [{ t: 'winch', id: 3 }, { t: 'pulley', id: 4 }] }] };
+  const drum = { ...emptyDoc(), glue: [], nextId: 20, parts: [wall, crate, { id: 6, type: 'servo', model: 'N20', x: -40, z: 104, angle: 0, layer: 4 }], winches: [{ id: 3, x: -40, z: 104, layer: 4, r: 8, fmax: 10 }], strings: [{ id: 5, kind: 'string', anchors: [{ t: 'winch', id: 3 }, { t: 'pt', part: 2, p: [8, 0, 20] }] }] };
+  prune(belt); prune(drum);
+  const a = new Sim(belt), b = new Sim(drum), rate = (id) => { const v = a.pulleyTurn(id); a.step(0.02); return Math.abs(a.pulleyTurn(id) - v) / 0.02; };
+  const go = (sim, t) => { for (let i = 0; i < t * 10; i++) sim.step(0.1); };
+  a.setControls({ servo: { 3: 60 } }); go(a, 3);
+  console.log('== verricello che muove una cinghia, e tamburo sull\'albero di un motore');
+  console.log(`dopo 3 s gira ancora: verricello ${rate(3).toFixed(1)} rad/s, puleggia ${rate(4).toFixed(1)}`);
+  const z = () => (b.bodyPose(2).pos[2] * 1000).toFixed(0), row = [z()];
+  for (const v of [60, 0, -60]) { b.setControls({ servo: { 6: v } }); go(b, 0.8); row.push(z()); }
+  console.log(`altezza della cassa: ferma ${row[0]}, su ${row[1]}, motore spento ${row[2]}, giù ${row[3]} mm`);
 }

@@ -1,7 +1,7 @@
 // MuJoCo (WebAssembly) wrapper: compile the document, step it, read results back.
 import loadMujoco from '@mujoco/mujoco';
 import { buildMJCF } from './mjcf.js';
-import { qMul, qRot, RODS, beltOf, partPose, NVEC, fam } from './model.js';
+import { qMul, qRot, RODS, beltOf, partPose, NVEC, fam, wheelOf } from './model.js';
 import { beltPath } from './belt.js';
 import { Strands } from './strands.js';
 import { struck, around, passages } from './rope.js';
@@ -173,6 +173,11 @@ export class Sim {
     })).filter((m) => m.catches.length);
     this.limitType = mj.mjtConstraint.mjCNSTR_LIMIT_TENDON.value;
     this.gentle(doc); this.fitPistons();
+    // strings on a drum that something else turns: they wind in and out as it goes round
+    this.drums = Object.entries(this.meta.strings).filter(([, s]) => s.drum).map(([sid, s]) => {
+      const j = id('mjOBJ_JOINT', s.drum.joint), a = this.actId[sid], reel = this.reels.find((r) => r.a === a);
+      return j >= 0 && { a, t: this.tendonId[sid], dof: this.model.jnt_dofadr[j], k: s.wind * s.drum.r, L0: lengths[sid] ?? 0, give: reel?.give ?? 0.003, reel, wound: 0 };
+    }).filter(Boolean);
     this.time = 0;
     this.frozen = new Map(); // part id -> joints kept where they are
     this.stir = new Set(); // bodies let go of: at rest they may be asleep (see the sleep flag in mjcf.js), and must notice
@@ -217,6 +222,12 @@ export class Sim {
       M.actuator_forcerange[2 * a] = -F; M.actuator_forcerange[2 * a + 1] = F;
     }
   }
+  // Is what hangs from the strings of a winch, at both ends, fixed to the ground? Then nothing can come of it.
+  stuck(winchId) {
+    const w = this.model.body_weldid, at = (a) => (a.t === 'winch' ? this.bodyId[this.meta.winches[a.id]?.node] : a.part !== undefined ? this.bodyId[a.part] : 0) || 0;
+    const own = this.doc.strings.filter((s) => !s.loop && s.anchors.some((a) => a.t === 'winch' && String(a.id) === String(winchId)));
+    return own.length > 0 && own.every((s) => s.anchors.every((a) => a.t === 'pulley' || a.t === 'gap' || w[at(a)] === 0));
+  }
   // How far a winch can have turned with its strings as they are now (mm). Beyond this it would only
   // pull harder on something that does not move, or bring what hangs right up to the last pulley.
   reach(winchId) {
@@ -246,6 +257,7 @@ export class Sim {
     };
     for (const [sid, a] of Object.entries(this.actId)) {
       const info = this.meta.strings[sid];
+      if (info.drum) { if (instant) set(a, this.lengths[sid] ?? 0); continue; }
       const turn = (c.winch?.[info.winch] ?? 0) / 1000;
       set(a, Math.max(0, (this.lengths[sid] ?? 0) - info.wind * turn), info.speed, info.winch);
     }
@@ -325,6 +337,14 @@ export class Sim {
         if (reel.has(a)) this.travel += Math.abs(go) / 0.008;
       }
       for (const [a, d] of this.coast) ctrl[a] = qvel[d];
+      // the drum slips on a string that does not give, and the motor feels the pull
+      for (const d of this.drums) {
+        const lead = d.give + 0.002, top = d.reel?.stop ? Math.min(lead, this.left(d.reel)) : lead;
+        d.wound = Math.min(d.wound + d.k * qvel[d.dof] * dt, d.L0 - L[d.t] + top);
+        ctrl[d.a] = Math.max(0, d.L0 - d.wound);
+        this.data.qfrc_applied[d.dof] = 0;
+      }
+      for (const d of this.drums) this.data.qfrc_applied[d.dof] += d.k * this.data.actuator_force[d.a];
       for (const r of this.reels) if (r.stop && this.left(r) < 0) ctrl[r.a] = Math.max(ctrl[r.a], L[r.t] - r.give / 2); // up there: hold it, no more
       const before = tids.map(([, t]) => L[t]);
       if (this.stir.size) { // the least touch wakes them
@@ -354,7 +374,7 @@ export class Sim {
 
   // Polyline of a string's current path (m), wrapping arcs included.
   // Which pulley a geom is.
-  pulleyOf(g) { return (this.pulleys ||= new Map(this.doc.pulleys.map((w) => [mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`), w.id]))).get(g); }
+  pulleyOf(g) { return (this.pulleys ||= new Map([...this.doc.pulleys, ...this.doc.winches].map((w) => [mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, `pul${w.id}`), w.id]))).get(g); }
   // A belt as it runs right now (m), and in `slip` how far it has gone by where it comes onto its first pulley.
   beltNow(sid) {
     const b = ((this.belts ||= {})[sid] ??= (() => { const s = this.doc.strings.find((q) => String(q.id) === String(sid)), o = beltOf(this.doc, s); return o && { ...o, g: this.meta.strings[sid].belt.map((n) => mj.mj_name2id(this.model, mj.mjtObj.mjOBJ_GEOM.value, n)) }; })());
@@ -371,7 +391,7 @@ export class Sim {
     const info = this.meta.pulleys[id];
     if (!info?.body) return null;
     const e = ((this.spools ||= {})[id] ??= { b: this.bodyId[`w${id}`], on: info.node === 'G' ? 0 : this.bodyId[info.node] }), Q = this.data.xquat, q = (b) => [Q[4 * b], Q[4 * b + 1], Q[4 * b + 2], Q[4 * b + 3]], inv = ([w, x, y, z]) => [w, -x, -y, -z];
-    if (!e.home) { const p = this.doc.parts.find((x) => x.id === info.node); e.home = p ? partPose(p).quat : [1, 0, 0, 0]; e.n = NVEC[fam(this.doc.pulleys.find((w) => String(w.id) === String(id)))]; }
+    if (!e.home) { const p = this.doc.parts.find((x) => x.id === info.node); e.home = p ? partPose(p).quat : [1, 0, 0, 0]; e.n = NVEC[fam(wheelOf(this.doc, +id))]; }
     const r = qMul(qMul(e.home, inv(q(e.on))), q(e.b)); // undo what the mount has done
     return 2 * Math.atan2(r[1] * e.n[0] + r[2] * e.n[1] + r[3] * e.n[2], r[0]);
   }

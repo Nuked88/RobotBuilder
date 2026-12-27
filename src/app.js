@@ -10,14 +10,14 @@ import { fingerDemo, fingerBeltDemo, armDemo } from './demo.js';
 import { pictures } from './pictures.js';
 import { forTouch } from './touch.js';
 import { openStore, createSaver, lastProjectId, setLastProjectId, saveFile } from './storage.js';
-import { servoParams } from './mjcf.js';
+import { servoParams, drumParams } from './mjcf.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { merge, withDependents, boundsOf, cloneItems, xfShift, xfMirrorX, sceneTree, rotateItems, bom, bomCsv, interferences } from './ops.js';
 import {
   P, BEAM_W, LAYER, rad, emptyDoc, holePos, holeAt, holeIndexAt, layerBehind, pinAt, pinMembers, findById, prune, BEAM_COLORS, BLOCK_COLORS, PIN_LABEL,
   STRING_LABEL, stringLabel, RODS, isRod, FLOOR, wallToStand, EPS, guidePos, anchorPos, mountOf, fam, NVEC, toWorld, toFam, footOf, famQuat, isBeam, isBlock, isServo, holeWorld,
   guideWorld, wheelWorld, worldToLocal, partPose, SERVO_MODELS, servoSpec, PULLEY_SIZES, winchForce, solidBox, digs, boxesOverlap, glueLinks, stuckPairs,
-  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, beltOf, beltRoute, axleOf, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R, gapOf, passing,
+  shaftMembers, shiftItem, partLabel, docBounds, toySize, toyPart, magnetPart, rampPart, smooth, onePiece, WHEELS, GEARS, gearAt, gearHoles, gearPhases, meshing, rimSize, beltOf, beltRoute, axleOf, drumOf, wheelOf, onRing, wheelAt, wheelAxis, hubOf, isSpin, motorName, GUIDE_OFF, GUIDE_R, HOLE_R, gapOf, passing,
 } from './model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -120,7 +120,7 @@ function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 150) S.undo.s
 function commit() {
   const belts = S.doc.strings.filter((s) => s.loop).map((s) => [s, new Set(s.anchors.map((a) => a.id))]);
   prune(S.doc);
-  if (belts.some(([s, on]) => !S.doc.strings.includes(s) && S.doc.pulleys.filter((w) => on.has(w.id)).length > 1)) toast('La cinghia è uscita: le sue pulegge non girano più nello stesso verso.');
+  if (belts.some(([s, on]) => !S.doc.strings.includes(s) && [...S.doc.pulleys, ...S.doc.winches].filter((w) => on.has(w.id)).length > 1)) toast('La cinghia è uscita: le sue pulegge non girano più nello stesso verso.');
   S.multi = S.multi.filter((id) => findById(S.doc, id));
   if (S.multi.length < 2) { S.selected = S.multi[0] ?? S.selected; S.multi = []; }
   if (S.selected !== null && !findById(S.doc, S.selected)) S.selected = S.multi[0] ?? null;
@@ -448,7 +448,7 @@ function onShaft(servo, hub) {
   const n = fam(servo), dir = servo.dir || 1, at = { n, x: servo.x, z: servo.z, sgn: dir, d: 0 }, off = (o) => view.skip?.has(o.id);
   for (let L = servo.layer, under = null, k = 0; k < 4; k++, L += dir) {
     const h = holeAt(S.doc, n, servo.x, servo.z, L), part = h?.kind === 'part' && !off(h.part) ? h.part : null;
-    if (!part && !S.doc.pulleys.some((w) => fam(w) === n && w.layer === L && Math.hypot(w.x - servo.x, w.z - servo.z) < 0.5 && !off(w))) return under ? { t: 'hole', part: under.part, i: under.i, layer: L - dir, ...at } : k < 2 ? { t: 'shaft', servo, layer: L - dir, ...at } : null;
+    if (!part && ![...S.doc.pulleys, ...S.doc.winches].some((w) => fam(w) === n && w.layer === L && Math.hypot(w.x - servo.x, w.z - servo.z) < 0.5 && !off(w))) return under ? { t: 'hole', part: under.part, i: under.i, layer: L - dir, ...at } : k < 2 ? { t: 'shaft', servo, layer: L - dir, ...at } : null;
     if (!hub) return null;
     under = part ? h : null;
   }
@@ -814,7 +814,7 @@ function updateGhost(sx, sy) {
       }
     }
   } else if (tool === 'pin' || tool === 'pulley' || tool === 'winch') {
-    const h = S.rimDraft?.h || hoverTarget(sx, sy, tool === 'pulley' ? { hub: true, motor: true } : { shafts: false });
+    const h = S.rimDraft?.h || hoverTarget(sx, sy, tool !== 'pin' ? { hub: true, motor: true } : { shafts: false });
     S.hover = h;
     if (h) {
       ring(h);
@@ -1130,7 +1130,7 @@ function clickWheel(kind) {
   if (h.sgn < 0) item.dir = -1;
   if (kind === 'winch') { item.fmax = 10; S.doc.winches.push(item); } else S.doc.pulleys.push(item);
   commit();
-  if (kind === 'winch') toast('Verricello montato. Ora scegli Filo e parti da qui.');
+  if (kind === 'winch') toast(drumOf(S.doc, item) === 'shaft' ? 'Tamburo sull\'albero: lo fa girare il motore. Ora scegli Filo e parti da qui.' : 'Verricello montato. Ora scegli Filo e parti da qui, oppure fanne una cinghia con una puleggia.');
 }
 
 function clickServo() {
@@ -1306,12 +1306,18 @@ function clickStringRaw(dbl) {
   updateHint();
 }
 // Round some pulleys and back to the first: a string closed in a ring, a belt.
-const closes = (a) => { const d = S.stringDraft, l = d?.anchors || []; return a?.t === 'pulley' && !d?.grow && l.length > 1 && l.every(passing) && sameAnchor(a, l[0]) && new Set(l.map((x) => x.id)).size > 1 && l.some((x, i) => i && x.t === 'pulley' && x.id !== l[0].id); };
+// The drum of a winch does as a pulley, and drives it. Drawn from a pulley to a winch the string has turned
+// about, and it is closed where it began: `from`.
+const closes = (a) => {
+  const d = S.stringDraft, l = d?.anchors || [];
+  if (!d || !onRing(a) || d.grow || isRod(d.kind) || l.length < 2 || !l.every((x) => passing(x) || onRing(x))) return false;
+  return (sameAnchor(a, l[0]) || (d.from === a.id && l[0].t === 'winch')) && l.some((x) => onRing(x) && x.id !== a.id);
+};
 // The points of the belt through these pulleys, or null if there can be none.
 function beltFrom(list) {
-  const out = list.filter((a) => a.t === 'pulley').map(({ t, id, sx, sz, flip }) => ({ t, id, sx, sz, ...(flip && { flip }) })).filter((a, i, l) => !i || a.id !== l[i - 1].id);
+  const out = list.filter(onRing).map(({ t, id, sx, sz, flip }) => ({ t, id, sx, sz, ...(flip && { flip }) })).filter((a, i, l) => !i || a.id !== l[i - 1].id);
   while (out.length > 1 && out[0].id === out[out.length - 1].id) out.pop();
-  return list.every(passing) && beltOf(S.doc, { anchors: out }) ? out : null;
+  return list.every((a) => passing(a) || onRing(a)) && beltOf(S.doc, { anchors: out }) ? out : null;
 }
 function closeBelt() {
   const d = S.stringDraft, anchors = d && !d.grow && beltFrom(d.anchors);
@@ -1330,9 +1336,10 @@ function closeBelt() {
 }
 // What a belt does as it is now: if nothing drives it, how to have it driven.
 function beltTalk(s) {
-  const on = s.anchors.map((a) => axleOf(S.doc, S.doc.pulleys.find((w) => w.id === a.id)));
+  if (s.anchors.some((a) => a.t === 'winch' && drumOf(S.doc, wheelOf(S.doc, a.id)) === 'free')) return 'Cinghia chiusa: nella prova il verricello la fa girare, e con lei le altre pulegge.';
+  const on = s.anchors.map((a) => axleOf(S.doc, wheelOf(S.doc, a.id)));
   if (on.some((o) => o.servo || [...o.wheels, ...o.parts].some((p) => S.doc.parts.some((m) => isServo(m) && shaftMembers(S.doc, m).includes(p))))) return 'Cinghia chiusa: nella prova il motore la fa girare, e con lei le altre pulegge.';
-  return 'Cinghia chiusa: se una puleggia gira, girano tutte. Per darle un motore metti una puleggia sul suo albero.';
+  return 'Cinghia chiusa: se una puleggia gira, girano tutte. Per farla andare: una puleggia sull\'albero di un motore, oppure un verricello al posto di una puleggia.';
 }
 // From one eyelet of a beam to another on the same side, the string goes through all those in between.
 function threading(last, a) {
@@ -1343,10 +1350,11 @@ function threading(last, a) {
 }
 // The string being drawn goes on from its other end.
 function turnDraft() {
-  const d = S.stringDraft;
+  const d = S.stringDraft, home = d.anchors[0];
+  if (home.t === 'pulley' && d.anchors[d.anchors.length - 1].t === 'winch') d.from = home.id; else delete d.from;
   d.anchors = fitSides([...d.anchors].reverse());
   d.turned = performance.now();
-  if (S.world) toast('Un capo è legato. Ora l\'altro: guarda dove deve arrivare e clicca.');
+  if (S.world) toast(d.from !== undefined ? 'Ora guarda dove deve arrivare il filo, o clicca di nuovo la puleggia per farne una cinghia.' : 'Un capo è legato. Ora l\'altro: guarda dove deve arrivare e clicca.');
   updateHint(); updateNodes();
 }
 // Can it be told to? What a winch pulls starts at its drum, so not from there.
@@ -1394,7 +1402,7 @@ function sameAnchor(a, b) {
 function finishString(leaving = false) {
   const d = S.stringDraft;
   const by = d?.anchors[d.anchors.length - 1];
-  if (!leaving && d?.anchors.length > 1 && d.anchors.every(passing) && closeBelt()) return true;
+  if (!leaving && d?.anchors.length > 1 && passing(by) && d.anchors.every((a) => passing(a) || onRing(a)) && closeBelt()) return true;
   if (!leaving && S.world && passing(by)) { toast(`Il filo è ${by.t === 'gap' ? 'tra le due pulegge' : 'attorno alla puleggia'}: ora guarda dove deve arrivare e clicca.`); return; }
   if (!leaving && d?.anchors.length > 1 && passing(d.anchors[0]) && !passing(by)) { turnDraft(); return; } // the end left on the pulley is still to be tied
   S.stringDraft = null;
@@ -2477,7 +2485,7 @@ function nodeTo(s, d, h, sx, sy) {
 function beltTo(s, d, h) {
   const n = s.anchors.length, at = d.plus ? d.i + 1 : d.i, a = targetToAnchor(h, s.kind), as = (list, more) => ({ list, way: wayOf(list, s.kind, true, true), at, ...more });
   const less = d.plus ? null : beltFrom(s.anchors.filter((_, k) => k !== at)), stay = (text) => as(s.anchors, { text, idle: true });
-  if (a?.t !== 'pulley') return less ? as(less, { text: 'Non passa più di qui', gone: true }) : stay('Resta com\'era');
+  if (!onRing(a)) return less ? as(less, { text: 'Non passa più di qui', gone: true }) : stay('Resta com\'era');
   if (!d.plus && a.id === s.anchors[at].id) { const l = s.anchors.map((x, k) => (k === at && d.flip ? { ...x, flip: !x.flip } : x)); return d.flip ? as(l, { text: 'Dall\'altra parte' }) : stay('Resta com\'era'); }
   const list = d.plus ? [...s.anchors.slice(0, at), a, ...s.anchors.slice(at)] : s.anchors.map((x, k) => (k === at ? a : x)), m = list.length;
   if (list[(at + 1) % m].id === a.id || list[(at + m - 1) % m].id === a.id) return less ? as(less, { text: 'Non passa più di qui', gone: true }) : stay('Passa già di qui');
@@ -2545,7 +2553,7 @@ function aimStrand(id, point) {
     let k = on.findIndex((o, j) => o && on[j + 1] && me.s >= o.s && me.s <= on[j + 1].s), long = k < 0 ? 0 : on[k + 1].s - on[k].s;
     if (s.loop && k < 0) { k = on.length - 1; long = 40; } // between the last and the first
     const plus = k >= 0 && end > 1 && !isRod(s) && best > Math.min(8, long * 0.35), a = s.anchors[i];
-    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], loop: !!s.loop, end: !plus && !s.loop && (i === 0 || i === s.anchors.length - 1), winch: !plus && a.t === 'winch', rod: isRod(s), pulley: !plus && a.t === 'pulley', off: !plus && !s.loop && a.t === 'pulley' && wayOf(s.anchors, s.kind, s.touch).on?.has(a.id) === false };
+    S.strand = { id, plus, i: plus ? k : i, at: [me.q.x, me.q.y, me.q.z], loop: !!s.loop, end: !plus && !s.loop && (i === 0 || i === s.anchors.length - 1), winch: !plus && !s.loop && a.t === 'winch', rod: isRod(s), pulley: !plus && a.t === 'pulley', off: !plus && !s.loop && a.t === 'pulley' && wayOf(s.anchors, s.kind, s.touch).on?.has(a.id) === false };
   }
   if (was || S.strand) updateNodes();
 }
@@ -2777,7 +2785,7 @@ $('tourAuto').onclick = () => { const q = S.tour; TOUR[q.i].auto(); };
 // ------------------------------------------------------------------ pose sequence
 // Save the slider positions as poses; with two or more the robot plays them in a loop.
 const clonePose = (c) => ({ winch: { ...c.winch }, servo: { ...c.servo }, piston: { ...c.piston }, magnet: { ...c.magnet } });
-function hasMotors() { return servoList().length > 0 || S.doc.winches.some((w) => winchStrings(w).length); }
+function hasMotors() { return servoList().length > 0 || S.doc.winches.length > 0; }
 function renderSeq() {
   const sec = $('seqSec'), el = $('seq');
   sec.hidden = !hasMotors();
@@ -2955,10 +2963,11 @@ function motorList() {
   const out = [], put = (c, id) => (v) => { c[id] = v; S.sim?.setControls(S.controls); markDirty(); };
   let n = 0;
   for (const w of S.doc.winches) {
-    const list = winchStrings(w);
-    if (!list.length) continue;
+    const list = winchStrings(w), how = drumOf(S.doc, w), name = w.name || `Verricello${S.doc.winches.length > 1 ? ` ${++n}` : ''}`;
+    if (how === 'shaft') continue; // the motor has the keys
+    if (how) { const c = S.controls.servo, get = () => clamp(c[w.id] ?? 0, -100, 100); out.push({ kind: 'servo', spin: true, id: w.id, obj: w, name, lo: -100, hi: 100, get, set: put(c, w.id), text: () => `${fmt(get() || 0, 0)}%` }); continue; }
     const c = S.controls.winch, get = () => c[w.id] ?? 0;
-    out.push({ kind: 'winch', id: w.id, obj: w, name: w.name || `Verricello${S.doc.winches.length > 1 ? ` ${++n}` : ''}`, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
+    out.push({ kind: 'winch', id: w.id, obj: w, name, lo: 0, hi: winchMax(w, list), get, set: put(c, w.id), text: () => `${fmt(get(), 0)} mm` });
   }
   n = 0;
   let turns = 0;
@@ -3029,9 +3038,9 @@ function renderControls() {
   const doc = S.doc;
   const items = [];
   for (const w of doc.winches) {
-    const list = winchStrings(w);
-    if (!list.length) continue;
-    items.push({ kind: 'winch', w, list, max: winchMax(w, list) });
+    const list = winchStrings(w), how = drumOf(doc, w);
+    if (how === 'shaft') continue;
+    items.push(how ? { kind: 'servo', o: w, drum: true } : { kind: 'winch', w, list, max: winchMax(w, list) });
   }
   for (const o of servoList()) items.push({ kind: 'servo', o });
   const all = motorList(), magnets = all.filter((m) => m.kind === 'magnet'), pistons = all.filter((m) => m.kind === 'piston');
@@ -3058,11 +3067,11 @@ function renderControls() {
       r.oninput = () => { liveStart(); S.controls.winch[it.w.id] = +r.value; box.querySelector('[data-v]').textContent = `gira ${fmt(+r.value, 0)} mm`; S.sim?.setControls(S.controls); markDirty(); };
       box.dataset.winch = it.w.id;
     } else {
-      const o = it.o, sv = servoParams(o);
+      const o = it.o, sv = it.drum ? drumParams(o) : servoParams(o), spin = !!sv.spin;
       const [lo, hi] = servoRange(sv);
       const id = `ctl_p${o.id}`;
-      const v = clamp(S.controls.servo[o.id] ?? 0, lo, hi), unit = isSpin(o) ? '%' : '°';
-      box.innerHTML = `<div class="row"><label class="name" for="${id}">${isSpin(o) ? 'Motore' : 'Servo'} ${++ns}${o.model ? ' · ' + o.model : ''}</label><span class="val" data-v>${fmt(v, 0)}${unit}</span></div>
+      const v = clamp(S.controls.servo[o.id] ?? 0, lo, hi), unit = spin ? '%' : '°';
+      box.innerHTML = `<div class="row"><label class="name" for="${id}">${it.drum ? `Verricello ${++nw}` : `${spin ? 'Motore' : 'Servo'} ${++ns}`}${o.model ? ' · ' + o.model : ''}</label><span class="val" data-v>${fmt(v, 0)}${unit}</span></div>
         <input type="range" id="${id}" min="${lo}" max="${hi}" step="1" value="${v}">
         <div class="row"><span class="val" data-t>coppia —</span><span class="val">max ${fmt(kgcm(sv.tmax), 1)} kg·cm</span></div>
         <div class="meter" data-m><i></i></div>
@@ -3342,11 +3351,12 @@ function renderInspector() {
     delBtn();
   } else if (f.coll === 'winches') {
     $('inspTitle').textContent = 'Verricello';
-    keysProp(add, o, editable);
-    add('<p class="empty">Motore che fa girare il tamburo:</p>');
-    modelPicker(true, (v) => { if (v) o.model = v; else delete o.model; });
+    const how = drumOf(S.doc, o);
+    if (how !== 'shaft') keysProp(add, o, editable);
+    if (how) add(`<p class="empty">${how === 'shaft' ? 'È sull\'albero di un motore: nella prova lo fanno girare i tasti del motore, e i fili legati qui si avvolgono e si svolgono con lui.' : winchStrings(o).length || S.doc.strings.some((s) => s.loop && s.anchors.some((a) => a.t === 'winch' && a.id === o.id)) ? 'Fa girare una cinghia: nella prova va avanti finché tieni premuto il tasto.' : 'Non ha ancora un filo e gira a vuoto. Con il Filo parti da qui: legalo a qualcosa e lo tira, oppure fallo passare da una puleggia e richiudilo qui, e la fa girare.'}</p>`);
+    else { add('<p class="empty">Motore che fa girare il tamburo:</p>'); modelPicker(true, (v) => { if (v) o.model = v; else delete o.model; }); }
     numProp('Raggio del tamburo', o.r, 4, 20, 1, (v) => (o.r = v), 'mm');
-    const sp = servoSpec(o);
+    const sp = !how && servoSpec(o);
     if (sp) {
       info('Forza sul filo', `${fmt(winchForce(o), 1)} N`);
       info('Corsa del filo', `${fmt(winchTravel(o), 0)} mm`);
@@ -3386,7 +3396,7 @@ function renderInspector() {
         segProp([[0, 'Dritta'], [1, 'Incrociata']], crossed ? 1 : 0, (v) => { o.anchors = o.anchors.map(({ flip, ...a }, i) => (+v && !i ? { ...a, flip: true } : a)); });
         add(`<p class="empty">${crossed ? 'Incrociata: le due pulegge girano al contrario una dell\'altra.' : 'Dritta: le due pulegge girano nello stesso verso.'}</p>`);
       }
-      const on = beltOf(S.doc, o), names = on ? on.wheels.map((w) => { const x = axleOf(S.doc, w), t = x.servo || x.wheels[0] || x.parts[0]; return `<li><span class="pn">Ø ${w.r * 2}</span><span class="pl">${t ? `sull'asse di: ${escapeHtml((t.name || partLabel(t)).toLowerCase())}` : 'gira libera'}</span></li>`; }) : [];
+      const on = beltOf(S.doc, o), names = on ? on.wheels.map((w) => { const x = axleOf(S.doc, w), t = x.servo || x.wheels[0] || x.parts[0], drum = S.doc.winches.includes(w); return `<li><span class="pn">${drum ? 'Verricello ' : ''}Ø ${w.r * 2}</span><span class="pl">${drum && !x.servo ? 'fa girare la cinghia' : t ? `sull'asse di: ${escapeHtml((t.name || partLabel(t)).toLowerCase())}` : 'gira libera'}</span></li>`; }) : [];
       add('<h3 class="sub">Pulegge</h3>'); add(`<ol class="path">${names.join('')}</ol>`);
       add('<p class="empty">Quando una gira, girano tutte: la più piccola fa più giri, la più grande ha più forza. Metti una puleggia sull\'albero di un motore o in mezzo a una ruota e girerà con lei.</p>');
       const w = S.mode === 'run' ? S.sim : S.preview;
